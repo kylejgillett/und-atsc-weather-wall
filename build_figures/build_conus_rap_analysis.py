@@ -89,113 +89,128 @@ radar_fetch = fetch_pool.submit(get_latest_mrms, north=60, south=10, west=-125, 
 metar_fetch = fetch_pool.submit(get_metar_data, reduced_to=150000)
 sat_fetch = fetch_pool.submit(download_goes19_visible, utc_now[0], utc_now[4], utc_now[3], sector='FULLDISK')
 
-# pull rap data
-raw_data = analysis(box_size=box_size)
+# pull rap data. if every RAP source fails (AWS, NOMADS, THREDDS), only the
+# surface obs map is built, without MSLP contours (footer says NO RAP)
+raw_data = None
+valid_date = None
+try:
+    raw_data = analysis(box_size=box_size)
 
-# LATS & LONS
-lats = raw_data.variables['lat'][:]
-lons = raw_data.variables['lon'][:]
+    # LATS & LONS
+    lats = raw_data.variables['lat'][:]
+    lons = raw_data.variables['lon'][:]
 
-# PRES LEVS
-pres_levs = raw_data['isobaric'][:]
-pres_levs = pres_levs / 100
+    # PRES LEVS
+    pres_levs = raw_data['isobaric'][:]
+    pres_levs = pres_levs / 100
 
-# DATE INFO
-data_date = None
+    # DATE INFO
+    data_date = None
 
-for time_var in ["time", "time1", "time2", "time3", "time4"]:
-    if time_var in raw_data:
-        try:
-            data_date = np.atleast_1d(raw_data[time_var].values)[0]
-            break
-        except Exception:
-            continue
+    for time_var in ["time", "time1", "time2", "time3", "time4"]:
+        if time_var in raw_data:
+            try:
+                data_date = np.atleast_1d(raw_data[time_var].values)[0]
+                break
+            except Exception:
+                continue
 
-if data_date is None:
-    print("ERROR: Could not find RAP valid time.")
-    sys.exit(1)
+    if data_date is None:
+        raise RuntimeError("Could not find RAP valid time.")
 
-valid_date = f"{data_date}"
-
-
-# BASIC DATA EXTRACTION
-sigma = 1.5
-ghgt_iso = ndimage.gaussian_filter(raw_data.variables['Geopotential_height_isobaric'][0], sigma=sigma)
-temp_iso = ndimage.gaussian_filter(raw_data.variables['Temperature_isobaric'][0], sigma=sigma) - 273.15
-uwnd_iso = ndimage.gaussian_filter(raw_data.variables['u-component_of_wind_isobaric'][0], sigma=sigma) * 1.94384
-vwnd_iso = ndimage.gaussian_filter(raw_data.variables['v-component_of_wind_isobaric'][0], sigma=sigma) * 1.94384
-
-pres_sfc = ndimage.gaussian_filter(raw_data.variables['MSLP_MAPS_System_Reduction_msl'][0], sigma=sigma)
-temp_sfc = ndimage.gaussian_filter(raw_data.variables['Temperature_height_above_ground'][0], sigma=sigma) - 273.15
-uwnd_sfc = ndimage.gaussian_filter(raw_data.variables['u-component_of_wind_height_above_ground'][0], sigma=sigma) * 1.94384
-vwnd_sfc = ndimage.gaussian_filter(raw_data.variables['v-component_of_wind_height_above_ground'][0], sigma=sigma) * 1.94384
-relh_sfc = ndimage.gaussian_filter(raw_data.variables['Relative_humidity_height_above_ground'][0], sigma=sigma)
-dwpt_sfc = mpcalc.dewpoint_from_relative_humidity(temp_sfc*units.degC, relh_sfc*units.percent)
-cape_ml = ndimage.gaussian_filter(raw_data.variables['Convective_available_potential_energy_pressure_difference_layer'][0,0], sigma=sigma)
-cin_ml  = ndimage.gaussian_filter(raw_data.variables['Convective_inhibition_pressure_difference_layer'][0,0], sigma=sigma)
-
-# --- BUNKERS STORM MOTION --------------------------------------------------
-# bunkers_sm_u = raw_data['U-Component_Storm_Motion_height_above_ground_layer'][0,0]
-# bunkers_sm_v = raw_data['V-Component_Storm_Motion_height_above_ground_layer'][0,0]
-
-# --- STORM-RELATIVE MEAN WIND (6-9km and 0-2km) -----------------------------
-# hgt_iso = raw_data['Geopotential_height_isobaric'][0]
-# mask_6_9km = (hgt_iso >= 6000) & (hgt_iso <= 9000)
-# u_6_9km = raw_data['u-component_of_wind_isobaric'][0].where(mask_6_9km).mean(dim='isobaric', skipna=True)
-# v_6_9km = raw_data['v-component_of_wind_isobaric'][0].where(mask_6_9km).mean(dim='isobaric', skipna=True)
-# u_0_2km = raw_data['u-component_of_wind_height_above_ground'][0].sel(height_above_ground=slice(0,2000)).mean(dim='height_above_ground', skipna=True)
-# v_0_2km = raw_data['v-component_of_wind_height_above_ground'][0].sel(height_above_ground=slice(0,2000)).mean(dim='height_above_ground', skipna=True)
-# srw_6_9_u = (u_6_9km - bunkers_sm_u) * 1.94384
-# srw_6_9_v = (v_6_9km - bunkers_sm_v) * 1.94384
-# srw_0_2_u = (u_0_2km - bunkers_sm_u) * 1.94384
-# srw_0_2_v = (v_0_2km - bunkers_sm_v) * 1.94384
+    valid_date = f"{data_date}"
 
 
+    # BASIC DATA EXTRACTION
+    sigma = 1.5
+    ghgt_iso = ndimage.gaussian_filter(raw_data.variables['Geopotential_height_isobaric'][0], sigma=sigma)
+    temp_iso = ndimage.gaussian_filter(raw_data.variables['Temperature_isobaric'][0], sigma=sigma) - 273.15
+    uwnd_iso = ndimage.gaussian_filter(raw_data.variables['u-component_of_wind_isobaric'][0], sigma=sigma) * 1.94384
+    vwnd_iso = ndimage.gaussian_filter(raw_data.variables['v-component_of_wind_isobaric'][0], sigma=sigma) * 1.94384
+
+    pres_sfc = ndimage.gaussian_filter(raw_data.variables['MSLP_MAPS_System_Reduction_msl'][0], sigma=sigma)
+    temp_sfc = ndimage.gaussian_filter(raw_data.variables['Temperature_height_above_ground'][0], sigma=sigma) - 273.15
+    uwnd_sfc = ndimage.gaussian_filter(raw_data.variables['u-component_of_wind_height_above_ground'][0], sigma=sigma) * 1.94384
+    vwnd_sfc = ndimage.gaussian_filter(raw_data.variables['v-component_of_wind_height_above_ground'][0], sigma=sigma) * 1.94384
+    relh_sfc = ndimage.gaussian_filter(raw_data.variables['Relative_humidity_height_above_ground'][0], sigma=sigma)
+    dwpt_sfc = mpcalc.dewpoint_from_relative_humidity(temp_sfc*units.degC, relh_sfc*units.percent)
+    cape_ml = ndimage.gaussian_filter(raw_data.variables['Convective_available_potential_energy_pressure_difference_layer'][0,0], sigma=sigma)
+    cin_ml  = ndimage.gaussian_filter(raw_data.variables['Convective_inhibition_pressure_difference_layer'][0,0], sigma=sigma)
+
+    # CAPE/CIN parcel layer depth, read from the data so labels match the source used:
+    # 90-0 hPa mixed layer from AWS/NOMADS RAP, 255-0 hPa most-unstable from the THREDDS fallback
+    cape_layer_hpa = int(round(2 * float(raw_data['pressure_difference_layer'].values[0]) / 100))
+    if cape_layer_hpa == 90:
+        cape_name, cin_name, cape_parcel = 'MLCAPE', 'MLCIN', 'Mixed-Layer'
+    else:
+        cape_name, cin_name, cape_parcel = 'MUCAPE', 'MUCIN', 'Most-Unstable'
+
+    # --- BUNKERS STORM MOTION --------------------------------------------------
+    # bunkers_sm_u = raw_data['U-Component_Storm_Motion_height_above_ground_layer'][0,0]
+    # bunkers_sm_v = raw_data['V-Component_Storm_Motion_height_above_ground_layer'][0,0]
+
+    # --- STORM-RELATIVE MEAN WIND (6-9km and 0-2km) -----------------------------
+    # hgt_iso = raw_data['Geopotential_height_isobaric'][0]
+    # mask_6_9km = (hgt_iso >= 6000) & (hgt_iso <= 9000)
+    # u_6_9km = raw_data['u-component_of_wind_isobaric'][0].where(mask_6_9km).mean(dim='isobaric', skipna=True)
+    # v_6_9km = raw_data['v-component_of_wind_isobaric'][0].where(mask_6_9km).mean(dim='isobaric', skipna=True)
+    # u_0_2km = raw_data['u-component_of_wind_height_above_ground'][0].sel(height_above_ground=slice(0,2000)).mean(dim='height_above_ground', skipna=True)
+    # v_0_2km = raw_data['v-component_of_wind_height_above_ground'][0].sel(height_above_ground=slice(0,2000)).mean(dim='height_above_ground', skipna=True)
+    # srw_6_9_u = (u_6_9km - bunkers_sm_u) * 1.94384
+    # srw_6_9_v = (v_6_9km - bunkers_sm_v) * 1.94384
+    # srw_0_2_u = (u_0_2km - bunkers_sm_u) * 1.94384
+    # srw_0_2_v = (v_0_2km - bunkers_sm_v) * 1.94384
 
 
-#################################
-# CALCULATE FRONTOGENESIS
-################################# 
-# using MetPy, compute frontogensis
-fgen = mpcalc.frontogenesis(raw_data['Temperature_isobaric'], 
-                            raw_data['u-component_of_wind_isobaric'],
-                            raw_data['v-component_of_wind_isobaric'],
-                            latitude=raw_data['lat'].values,longitude=raw_data['lon'].values,crs=ccrs.PlateCarree())
-# convert units to delta deg C / 100 km / 3 hr
-fgen = fgen.metpy.convert_units('delta_degC/km/hour')*3*100
-# create `fgen_masked`, a DataArray of fgen values >2, all else are Nan
-fgen_masked = fgen.where(fgen > (2 * units('delta_degC/km/hour')))
 
 
-#################################
-# CALCULATE ADVECTION
-################################# 
-# using MetPy, compute temperature advection
-adv = mpcalc.advection(raw_data['Temperature_isobaric'], 
-                       raw_data['u-component_of_wind_isobaric'],
-                       raw_data['v-component_of_wind_isobaric'],
-                       latitude=raw_data['lat'].values,longitude=raw_data['lon'].values,crs=ccrs.PlateCarree())
-# convert units to delta deg C / hr
-adv = adv.metpy.convert_units('delta_degC/hour')
-# apply some smoothing to adv 
-adv = ndimage.gaussian_filter(adv, sigma=2, order=0) * units('K/sec')
+    #################################
+    # CALCULATE FRONTOGENESIS
+    ################################# 
+    # using MetPy, compute frontogensis
+    fgen = mpcalc.frontogenesis(raw_data['Temperature_isobaric'], 
+                                raw_data['u-component_of_wind_isobaric'],
+                                raw_data['v-component_of_wind_isobaric'],
+                                latitude=raw_data['lat'].values,longitude=raw_data['lon'].values,crs=ccrs.PlateCarree())
+    # convert units to delta deg C / 100 km / 3 hr
+    fgen = fgen.metpy.convert_units('delta_degC/km/hour')*3*100
+    # create `fgen_masked`, a DataArray of fgen values >2, all else are Nan
+    fgen_masked = fgen.where(fgen > (2 * units('delta_degC/km/hour')))
 
 
-# # use metpy to compute theta & add it into the `rap-data` DataSet
-# raw_data['theta'] = mpcalc.potential_temperature(raw_data['isobaric'],raw_data['Temperature_isobaric'])
+    #################################
+    # CALCULATE ADVECTION
+    ################################# 
+    # using MetPy, compute temperature advection
+    adv = mpcalc.advection(raw_data['Temperature_isobaric'], 
+                           raw_data['u-component_of_wind_isobaric'],
+                           raw_data['v-component_of_wind_isobaric'],
+                           latitude=raw_data['lat'].values,longitude=raw_data['lon'].values,crs=ccrs.PlateCarree())
+    # convert units to delta deg C / hr
+    adv = adv.metpy.convert_units('delta_degC/hour')
+    # apply some smoothing to adv 
+    adv = ndimage.gaussian_filter(adv, sigma=2, order=0) * units('K/sec')
 
-# # use metpy to compute PV and add it into the `rap_data` DataSet
-# # Let MetPy compute spacing internally from lat/lon coordinates
-# raw_data['pv'] = mpcalc.potential_vorticity_baroclinic(raw_data['theta'],
-#                                                         raw_data['isobaric'],
-#                                                         u=raw_data['u-component_of_wind_isobaric'],
-#                                                         v=raw_data['v-component_of_wind_isobaric'],
-#                                                         latitude=raw_data['lat'],
-#                                                         longitude=raw_data['lon'])
 
-# thta_on_2pvu = interpolate_to_isosurface(raw_data['pv'].values, raw_data['theta'].values,  2*1e-6, bottom_up_search=True)
-# u_on_2pvu    = interpolate_to_isosurface(raw_data['pv'][:,0,:,:].values, raw_data['u-component_of_wind_isobaric'][0,:,:,:].values, 2*1e-6, bottom_up_search=True)
-# v_on_2pvu    = interpolate_to_isosurface(raw_data['pv'][:,0,:,:].values, raw_data['v-component_of_wind_isobaric'][0,:,:,:].values, 2*1e-6, bottom_up_search=True)
+    # # use metpy to compute theta & add it into the `rap-data` DataSet
+    # raw_data['theta'] = mpcalc.potential_temperature(raw_data['isobaric'],raw_data['Temperature_isobaric'])
+
+    # # use metpy to compute PV and add it into the `rap_data` DataSet
+    # # Let MetPy compute spacing internally from lat/lon coordinates
+    # raw_data['pv'] = mpcalc.potential_vorticity_baroclinic(raw_data['theta'],
+    #                                                         raw_data['isobaric'],
+    #                                                         u=raw_data['u-component_of_wind_isobaric'],
+    #                                                         v=raw_data['v-component_of_wind_isobaric'],
+    #                                                         latitude=raw_data['lat'],
+    #                                                         longitude=raw_data['lon'])
+
+    # thta_on_2pvu = interpolate_to_isosurface(raw_data['pv'].values, raw_data['theta'].values,  2*1e-6, bottom_up_search=True)
+    # u_on_2pvu    = interpolate_to_isosurface(raw_data['pv'][:,0,:,:].values, raw_data['u-component_of_wind_isobaric'][0,:,:,:].values, 2*1e-6, bottom_up_search=True)
+    # v_on_2pvu    = interpolate_to_isosurface(raw_data['pv'][:,0,:,:].values, raw_data['v-component_of_wind_isobaric'][0,:,:,:].values, 2*1e-6, bottom_up_search=True)
+except Exception as e:
+    print(f"    RAP FAILED -- {e} -- BUILDING SURFACE OBS MAP ONLY")
+    raw_data = None
+    valid_date = None
 
 #############################################################################################################################################################################
 #############################################################################################################################################################################
@@ -263,6 +278,112 @@ fetch_pool.shutdown()
 #############################################################################################################################################################################
 #############################################################################################################################################################################
 #############################################################################################################################################################################
+
+
+
+
+
+#############################################################################################################################################################################
+#############################################################################################################################################################################
+#############################################################################################################################################################################
+#################################
+# SURFACE OBS MAP
+#################################
+fig, ax = map_builder(projection=projection, extent=[-118, -74, 24, 52], terrain=True, state_color='white', border_color='white')
+
+# project lat/lon grid to map coords for fast contouring
+if raw_data is not None:
+    x, y = project_grid(ax, lons, lats)
+ax.set_extent([-118, -74, 24, 52],crs=ccrs.PlateCarree())
+
+
+###################################################################
+# SATELLITE
+###################################################################
+fig.canvas.draw()
+if visible is not None:
+    sat_data = np.ma.masked_invalid(visible.values)
+    ax.imshow(sat_data, origin="upper", extent=sat_extent, transform=sat_crs, cmap="gray",
+              norm=PowerNorm(gamma=0.55, vmin=0.0, vmax=1.1), interpolation="nearest", regrid_shape=1200, alpha=0.85, zorder=1)
+
+
+try:
+    ###################################################################
+    # METAR STATION PLOTS
+    ###################################################################
+    from metpy.plots import StationPlot, StationPlotLayout, sky_cover
+    from matplotlib.patheffects import withStroke
+    TEXT_OUTLINE = [withStroke(linewidth=3.0, foreground="#1A1A18")]
+    BARB_OUTLINE = [withStroke(linewidth=3.5, foreground="#1A1A18")]
+    custom_layout = StationPlotLayout()
+    custom_layout.add_barb('eastward_wind', 'northward_wind', units='knots', path_effects=BARB_OUTLINE)
+    custom_layout.add_value('NW', 'air_temperature', fmt='.0f', fontsize=5, color="#FF6B35", path_effects=TEXT_OUTLINE)
+    custom_layout.add_value('SW', 'dew_point_temperature', fmt='.0f', fontsize=5, color="#8FE388", path_effects=TEXT_OUTLINE)
+    custom_layout.add_symbol('C', 'cloud_coverage', sky_cover, path_effects=TEXT_OUTLINE)
+    stationplot = StationPlot(ax, metar_obs['longitude'], metar_obs['latitude'], clip_on=True,
+                            transform=ccrs.PlateCarree(), fontsize=6, zorder=12, alpha=0.8, color='white')
+    custom_layout.plot(stationplot, metar_obs)
+except: 
+    pass
+
+
+# plot mslp
+if raw_data is not None:
+    cs = ax.contour(x, y, pres_sfc/100, np.arange(904, 1054, 4), colors='black',
+                    linewidths=2.0, linestyles='-',
+                    transform=ax.projection, zorder=11)
+    plt.clabel(cs, fontsize=8, inline=1, inline_spacing=10, fmt='%i',
+               rightside_up=True, use_clabeltext=True)
+
+
+# plot MRMS mosaic (already thinned 2x by get_latest_mrms -- still about one cell per output pixel)
+pm = ax.pcolormesh(radar_lon, radar_lat, radar_data,
+              vmin=-15, vmax=95, cmap=rs_expertreflect_cmap, alpha=0.8, zorder=1.3, transform=ccrs.PlateCarree())
+
+
+# plot wpc fronts bulletin
+texts, params, geoms, valid_time = plot_bulletin(ax)
+
+composite_filename = build_filename("staged_figures/conus_rap_analysis/", f"conus_analysis", now_utc, variant='000d')
+
+# labels that depend on RAP. without RAP the valid time is the script run time
+if raw_data is not None:
+    map_title = "RAP Analysis • Surface"
+    rap_subtitle = "RAP MSLP (hPa), "
+    valid_label = f"{valid_date[0:10]} {valid_date[11:-13]}z"
+    rap_footer = f"RAP 13km  •  INIT {valid_date[0:10]} {valid_date[11:-13]}z"
+else:
+    map_title = "Surface Analysis"
+    rap_subtitle = ""
+    valid_label = now_utc.strftime("%Y-%m-%d %H:%Mz")
+    rap_footer = "NO RAP DATA"
+
+figure_builder(fig, ax,
+    title=map_title,
+    subtitle=f'{rap_subtitle}Surface Observations, WPC Fronts, MRMS Reflectivity Mosaic (dBz)',
+    valid=f"Valid • {valid_label}",
+    mappable=pm,
+    cbar_title="Reflectivity",
+    cbar_units="dBz",
+    cbar_ticks=np.arange(-15, 95, 5),
+    footer_left=f"{rap_footer}  •  {metar_time[11:16] + 'z' if metar_time else 'NO'} METARs, {valid_time}z WPC Fronts, {str(radar_time)[11:16]}z Reflectivity Mosaic, {sat_time_str} {sat_type}",
+    footer_right=' ',
+    save_path=composite_filename)
+
+#{sat_time_str} {sat_type}, GOES19 Band 02 Visible
+plt.close(fig)
+print("    FINISHED SFC ANL MAP")
+#############################################################################################################################################################################
+#############################################################################################################################################################################
+#############################################################################################################################################################################
+
+
+
+# without RAP only the surface obs map can be built, so stop here
+if raw_data is None:
+    elapsed_time = comp_time.time() - st
+    print(f"############\nSCRIPT FINISHED WITHOUT RAP: time: {comp_time.strftime('%H:%M:%S', comp_time.gmtime(elapsed_time))}\n############")
+    sys.exit(0)
 
 
 
@@ -1015,7 +1136,7 @@ plt.clabel(cs, fontsize=8, inline=1, inline_spacing=10, fmt='%i',
 
 
 
-contourf = ax.contourf(x, y, cape_ml, levels=np.arange(100, 5000, 100), extend='max',
+contourf = ax.contourf(x, y, cape_ml, levels=np.arange(100, 5100, 100), extend='max',
                  cmap=cape_cmap, transform=ax.projection, alpha=0.4, zorder=4)
 
 
@@ -1037,7 +1158,7 @@ contourf = ax.contourf(x, y, cape_ml, levels=np.arange(100, 5000, 100), extend='
 #     length=5.5, color='darkred', alpha=1, transform=ccrs.PlateCarree(), zorder=14)
 
 
-# plot MLCIN as a hatch
+# plot ML/MU CIN as a hatch
 import matplotlib as mpl
 mpl.rcParams['hatch.linewidth'] = 0.3
 cin_hatch = np.where(cin_ml[:,:] < -40, 1, np.nan)
@@ -1048,104 +1169,19 @@ composite_filename = build_filename("staged_figures/conus_rap_analysis/", f"conu
 
 figure_builder(fig, ax,
     title=f"RAP Analysis • Surface",
-    subtitle=f"MSLP (hPa), MLCAPE (J/kg), MLCIN (<-40 J/kg), Ground-Relative Hodographs (0-9km)",
+    subtitle=f"MSLP (hPa), {cape_name} (J/kg), {cin_name} (<-40 J/kg), Ground-Relative Hodographs (0-9km)",
     valid=f"Valid • {valid_date[0:10]} {valid_date[11:-13]}z",
     mappable=contourf,
-    cbar_title="250hPa Mixed Layer Convective Available Potential Energy",
+    cbar_title=f"{cape_parcel} CAPE ({cape_layer_hpa}-0 hPa Parcel Layer)",
     cbar_units="J/kg",
-    cbar_ticks=[100, 1000, 2000, 3000, 4000, 5000, 6000],
-    footer_left=f"RAP 13km • INIT {valid_date[0:10]} {valid_date[11:-13]}z  •  HODOGRAPH - purple: 0-1km, red: 1-3km, orange: 3-6km, yellow: 6-9km. Range rings: 25kts",
+    cbar_ticks=[100, 1000, 2000, 3000, 4000, 5000],
+    footer_left=f"RAP 13km • INIT {valid_date[0:10]} {valid_date[11:-13]}z  •  {cape_name}/{cin_name}: {cape_layer_hpa}-0 hPa AGL  •  HODOGRAPH - purple: 0-1km, red: 1-3km, orange: 3-6km, yellow: 6-9km. Range rings: 25kts",
     footer_right= " ",
     save_path=composite_filename)
 
 print("    FINISHED SFC CAPE MAP")
 
 plt.close(fig)
-#############################################################################################################################################################################
-#############################################################################################################################################################################
-#############################################################################################################################################################################
-
-
-
-
-
-
-#############################################################################################################################################################################
-#############################################################################################################################################################################
-#############################################################################################################################################################################
-#################################
-# SURFACE OBS MAP
-#################################
-fig, ax = map_builder(projection=projection, extent=[-118, -74, 24, 52], terrain=True, state_color='white', border_color='white')
-
-# project lat/lon grid to map coords for fast contouring
-x, y = project_grid(ax, lons, lats)
-ax.set_extent([-118, -74, 24, 52],crs=ccrs.PlateCarree())
-
-
-###################################################################
-# SATELLITE
-###################################################################
-fig.canvas.draw()
-if visible is not None:
-    sat_data = np.ma.masked_invalid(visible.values)
-    ax.imshow(sat_data, origin="upper", extent=sat_extent, transform=sat_crs, cmap="gray",
-              norm=PowerNorm(gamma=0.55, vmin=0.0, vmax=1.1), interpolation="nearest", regrid_shape=1200, alpha=0.85, zorder=1)
-
-
-try:
-    ###################################################################
-    # METAR STATION PLOTS
-    ###################################################################
-    from metpy.plots import StationPlot, StationPlotLayout, sky_cover
-    from matplotlib.patheffects import withStroke
-    TEXT_OUTLINE = [withStroke(linewidth=3.0, foreground="#1A1A18")]
-    BARB_OUTLINE = [withStroke(linewidth=3.5, foreground="#1A1A18")]
-    custom_layout = StationPlotLayout()
-    custom_layout.add_barb('eastward_wind', 'northward_wind', units='knots', path_effects=BARB_OUTLINE)
-    custom_layout.add_value('NW', 'air_temperature', fmt='.0f', fontsize=5, color="#FF6B35", path_effects=TEXT_OUTLINE)
-    custom_layout.add_value('SW', 'dew_point_temperature', fmt='.0f', fontsize=5, color="#8FE388", path_effects=TEXT_OUTLINE)
-    custom_layout.add_symbol('C', 'cloud_coverage', sky_cover, path_effects=TEXT_OUTLINE)
-    stationplot = StationPlot(ax, metar_obs['longitude'], metar_obs['latitude'], clip_on=True,
-                            transform=ccrs.PlateCarree(), fontsize=6, zorder=12, alpha=0.8, color='white')
-    custom_layout.plot(stationplot, metar_obs)
-except: 
-    pass
-
-
-# plot mslp
-cs = ax.contour(x, y, pres_sfc/100, np.arange(904, 1054, 4), colors='black',
-                linewidths=2.0, linestyles='-',
-                transform=ax.projection, zorder=11)
-plt.clabel(cs, fontsize=8, inline=1, inline_spacing=10, fmt='%i',
-           rightside_up=True, use_clabeltext=True)
-
-
-# plot MRMS mosaic (already thinned 2x by get_latest_mrms -- still about one cell per output pixel)
-pm = ax.pcolormesh(radar_lon, radar_lat, radar_data,
-              vmin=-15, vmax=95, cmap=rs_expertreflect_cmap, alpha=0.8, zorder=1.3, transform=ccrs.PlateCarree())
-
-
-# plot wpc fronts bulletin
-texts, params, geoms, valid_time = plot_bulletin(ax)
-
-composite_filename = build_filename("staged_figures/conus_rap_analysis/", f"conus_analysis", now_utc, variant='000d')
-
-figure_builder(fig, ax,
-    title=f"RAP Analysis • Surface",
-    subtitle=F'RAP MSLP (hPa), Surface Observations, WPC Fronts, MRMS Reflectivity Mosaic (dBz)',
-    valid=f"Valid • {valid_date[0:10]} {valid_date[11:-13]}z",
-    mappable=pm,
-    cbar_title="Reflectivity",
-    cbar_units="dBz",
-    cbar_ticks=np.arange(-15, 95, 5),
-    footer_left=f"RAP 13km  •  INIT {valid_date[0:10]} {valid_date[11:-13]}z  •  {metar_time[11:16] + 'z' if metar_time else 'NO'} METARs, {valid_time}z WPC Fronts, {str(radar_time)[11:16]}z Reflectivity Mosaic, {sat_time_str} {sat_type}",
-    footer_right=' ',
-    save_path=composite_filename)
-
-#{sat_time_str} {sat_type}, GOES19 Band 02 Visible
-plt.close(fig)
-print("    FINISHED SFC ANL MAP")
 #############################################################################################################################################################################
 #############################################################################################################################################################################
 #############################################################################################################################################################################

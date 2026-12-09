@@ -34,18 +34,15 @@ spy.set_watermark(**SOUNDING_WATERMARK, logo=os.path.join(project_root, "utils",
 
 utc_now = datetime.now(timezone.utc)
 
-if utc_now.hour >= 18:
-    set_date = utc_now.replace(hour=18, minute=0, second=0, microsecond=0)
-
-elif utc_now.hour >= 12:
-    set_date = utc_now.replace(hour=12, minute=0, second=0, microsecond=0)
-
-elif utc_now.hour >= 0:
-    set_date = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
-
-else:
-    previous_day = utc_now - timedelta(days=1)
-    set_date = previous_day.replace(hour=18, minute=0, second=0, microsecond=0)
+# every sounding graphic shares the timestamp of the observed cycle on
+# display, picked by build_obs_soundings.py (which runs first)
+CYCLE_FILE = os.path.join(project_root, "staged_figures", "soundings", "cache", "cycle.txt")
+try:
+    with open(CYCLE_FILE) as f:
+        set_date = datetime.strptime(f.read().strip(), "%Y%m%d%H").replace(tzinfo=timezone.utc)
+except (OSError, ValueError):
+    # no cycle picked yet (e.g. run by hand): the latest 00z/12z
+    set_date = utc_now.replace(hour=0 if utc_now.hour < 12 else 12, minute=0, second=0, microsecond=0)
 
 
 

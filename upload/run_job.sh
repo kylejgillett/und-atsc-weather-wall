@@ -61,9 +61,6 @@ case "$FIRST_JOB" in
     upload_gfs_forecasts.sh)
         HC_URL="${HC_GFS:-}"
         ;;
-    upload_soundings_obs.sh)
-        HC_URL="${HC_SOUNDINGS_OBS:-}"
-        ;;
     upload_conus_rap_analysis.sh)
         HC_URL="${HC_HOURLY_FORECASTS:-}"
         ;;

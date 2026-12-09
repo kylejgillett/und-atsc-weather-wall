@@ -70,47 +70,54 @@ east = center_lon  + box_size
 south = center_lat - box_size
 north = center_lat + box_size
 
-# pull rap data
-raw_data = analysis(center_lat, center_lon, box_size=12)
+# pull rap data. if every RAP source fails (AWS, NOMADS, THREDDS), the map
+# is still built without the MSLP contours (footer says NO RAP)
+raw_data = None
+valid_date = None
+try:
+    raw_data = analysis(center_lat, center_lon, box_size=12)
 
-# LATS & LONS
-lats = raw_data.variables['lat'][:]
-lons = raw_data.variables['lon'][:]
+    # LATS & LONS
+    lats = raw_data.variables['lat'][:]
+    lons = raw_data.variables['lon'][:]
 
-# PRES LEVS
-pres_levs = raw_data['isobaric'][:]
-pres_levs = pres_levs / 100
+    # PRES LEVS
+    pres_levs = raw_data['isobaric'][:]
+    pres_levs = pres_levs / 100
 
-# DATE INFO
-data_date = None
+    # DATE INFO
+    data_date = None
 
-for time_var in ["time", "time1", "time2", "time3", "time4"]:
-    if time_var in raw_data:
-        try:
-            data_date = np.atleast_1d(raw_data[time_var].values)[0]
-            break
-        except Exception:
-            continue
+    for time_var in ["time", "time1", "time2", "time3", "time4"]:
+        if time_var in raw_data:
+            try:
+                data_date = np.atleast_1d(raw_data[time_var].values)[0]
+                break
+            except Exception:
+                continue
 
-if data_date is None:
-    print("ERROR: Could not find RAP valid time.")
-    sys.exit(1)
+    if data_date is None:
+        raise RuntimeError("Could not find RAP valid time.")
 
-valid_date = f"{data_date}"
+    valid_date = f"{data_date}"
 
 
-# BASIC DATA EXTRACTION
-ghgt_iso = ndimage.gaussian_filter(raw_data.variables['Geopotential_height_isobaric'][0], sigma=0.75)
-temp_iso = ndimage.gaussian_filter(raw_data.variables['Temperature_isobaric'][0], sigma=0.75) - 273.15
-uwnd_iso = ndimage.gaussian_filter(raw_data.variables['u-component_of_wind_isobaric'][0], sigma=0.75) * 1.94384
-vwnd_iso = ndimage.gaussian_filter(raw_data.variables['v-component_of_wind_isobaric'][0], sigma=0.75) * 1.94384
+    # BASIC DATA EXTRACTION
+    ghgt_iso = ndimage.gaussian_filter(raw_data.variables['Geopotential_height_isobaric'][0], sigma=0.75)
+    temp_iso = ndimage.gaussian_filter(raw_data.variables['Temperature_isobaric'][0], sigma=0.75) - 273.15
+    uwnd_iso = ndimage.gaussian_filter(raw_data.variables['u-component_of_wind_isobaric'][0], sigma=0.75) * 1.94384
+    vwnd_iso = ndimage.gaussian_filter(raw_data.variables['v-component_of_wind_isobaric'][0], sigma=0.75) * 1.94384
 
-pres_sfc = ndimage.gaussian_filter(raw_data.variables['MSLP_MAPS_System_Reduction_msl'][0], sigma=0.75)
-temp_sfc = ndimage.gaussian_filter(raw_data.variables['Temperature_height_above_ground'][0], sigma=0.75) - 273.15
-uwnd_sfc = ndimage.gaussian_filter(raw_data.variables['u-component_of_wind_height_above_ground'][0], sigma=0.75) * 1.94384
-vwnd_sfc = ndimage.gaussian_filter(raw_data.variables['v-component_of_wind_height_above_ground'][0], sigma=0.75) * 1.94384
-relh_sfc = ndimage.gaussian_filter(raw_data.variables['Relative_humidity_height_above_ground'][0], sigma=0.75)
-dwpt_sfc = mpcalc.dewpoint_from_relative_humidity(temp_sfc*units.degC, relh_sfc*units.percent)
+    pres_sfc = ndimage.gaussian_filter(raw_data.variables['MSLP_MAPS_System_Reduction_msl'][0], sigma=0.75)
+    temp_sfc = ndimage.gaussian_filter(raw_data.variables['Temperature_height_above_ground'][0], sigma=0.75) - 273.15
+    uwnd_sfc = ndimage.gaussian_filter(raw_data.variables['u-component_of_wind_height_above_ground'][0], sigma=0.75) * 1.94384
+    vwnd_sfc = ndimage.gaussian_filter(raw_data.variables['v-component_of_wind_height_above_ground'][0], sigma=0.75) * 1.94384
+    relh_sfc = ndimage.gaussian_filter(raw_data.variables['Relative_humidity_height_above_ground'][0], sigma=0.75)
+    dwpt_sfc = mpcalc.dewpoint_from_relative_humidity(temp_sfc*units.degC, relh_sfc*units.percent)
+except Exception as e:
+    print(f"    RAP FAILED -- {e} -- PLOTTING WITHOUT RAP")
+    raw_data = None
+    valid_date = None
 
 
 
@@ -230,11 +237,12 @@ except:
 ###################################################################
 # RAP MSLP
 ###################################################################
-cs = ax.contour(lons, lats, pres_sfc/100, np.arange(904, 1054, 2), colors='black',
-                linewidths=2.0, linestyles='-',
-                transform=ccrs.PlateCarree(), zorder=11)
-plt.clabel(cs, fontsize=8, inline=1, inline_spacing=10, fmt='%i',
-           rightside_up=True, use_clabeltext=True)
+if raw_data is not None:
+    cs = ax.contour(lons, lats, pres_sfc/100, np.arange(904, 1054, 2), colors='black',
+                    linewidths=2.0, linestyles='-',
+                    transform=ccrs.PlateCarree(), zorder=11)
+    plt.clabel(cs, fontsize=8, inline=1, inline_spacing=10, fmt='%i',
+               rightside_up=True, use_clabeltext=True)
 
 
 ###################################################################
@@ -262,15 +270,27 @@ texts, params, geoms, valid_time = plot_bulletin(ax)
 #################################
 composite_filename = build_filename("staged_figures/regional_surface_analysis/", f"regional_rap_analysis", utc_date)
 
+# labels that depend on RAP. without RAP the valid time is the script run time
+if raw_data is not None:
+    map_title = "RAP Analysis • Surface"
+    rap_subtitle = "RAP MSLP (hPa), "
+    valid_label = f"{valid_date[0:10]} {valid_date[11:-13]}z"
+    rap_footer = f"RAP 13km  •  INIT {valid_date[0:10]} {valid_date[11:-13]}z"
+else:
+    map_title = "Surface Analysis"
+    rap_subtitle = ""
+    valid_label = utc_date.strftime("%Y-%m-%d %H:%Mz")
+    rap_footer = "NO RAP DATA"
+
 figure_builder(fig, ax,
-    title=f"RAP Analysis • Surface",
-    subtitle=f'RAP MSLP (hPa), Surface Observations, WPC Fronts, MRMS Reflectivity Mosaic (dBz), GOES19 Satellite',
-    valid=f"Valid • {valid_date[0:10]} {valid_date[11:-13]}z",
+    title=map_title,
+    subtitle=f'{rap_subtitle}Surface Observations, WPC Fronts, MRMS Reflectivity Mosaic (dBz), GOES19 Satellite',
+    valid=f"Valid • {valid_label}",
     mappable=pm,
     cbar_title="Reflectivity",
     cbar_units="dBz",
     cbar_ticks=np.arange(-30, 100, 5),
-    footer_left=f"RAP 13km  •  INIT {valid_date[0:10]} {valid_date[11:-13]}z  •  {metar_time[11:16] + 'z' if metar_time else 'NO'} METARs, {valid_time}z WPC Fronts, {str(radar_time)[11:16]}z Reflectivity Mosaic, {sat_time_str} {sat_type}",
+    footer_left=f"{rap_footer}  •  {metar_time[11:16] + 'z' if metar_time else 'NO'} METARs, {valid_time}z WPC Fronts, {str(radar_time)[11:16]}z Reflectivity Mosaic, {sat_time_str} {sat_type}",
     footer_right=' ',
     save_path=composite_filename)
 

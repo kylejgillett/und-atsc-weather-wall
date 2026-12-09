@@ -4,7 +4,7 @@ Server side meteorological analysis figure generation and uploading scripts for 
 
 <br>
 
-An electronic version of the mapwall may  be viewed at: --under construction--
+An electronic version of the mapwall may  be viewed at: [https://weather.atmos.und.edu/weather-wall](https://weather.atmos.und.edu/weather-wall)
 
 <br>
 
@@ -18,11 +18,10 @@ Direct questions to Kyle Gillett (kyle.gillett@und.edu)
 | `:00` | Every 15 minutes | NEXRAD Analysis, Regional RAP-surface analysis |
 | `:04` | 03, 09, 15, 21 UTC | GFS Forecast |
 | `:15` | Every 15 minutes | NEXRAD Analysis, Regional RAP-surface analysis |
-| `:20` | 01, 13, 19 UTC | Regional Observed Soundings |
 | `:30` | Every 15 minutes |NEXRAD Analysis, Regional RAP-surface analysis|
 | `:34` | Every hour | CONUS RAP analysis, HRRR forecasts, NOAA Outlooks |
 | `:45` | Every 15 minutes | NEXRAD Analysis, Regional RAP-surface analysis |
-| `:50` | Every hour | Regional ASOS, BUFKIT analysis soundings |
+| `:50` | Every hour | Regional ASOS, BUFKIT analysis soundings, Regional Observed Soundings |
 
 <br>
 <br>
@@ -57,9 +56,9 @@ Number of figures ("frames") each builder produces per run, and per day at the s
 | Local NEXRAD analysis (`build_local_nexrad_analysis.py`) | 1 | 96 | 96 |
 | Regional RAP surface analysis (`build_regional_sfc_analysis.py`) | 1 | 96 | 96 |
 | BUFKIT soundings (`build_bufkit_soundings.py`) | 2 | 24 | 48 |
-| Observed soundings (`build_obs_soundings.py`) | up to 6 | 3 | up to 18 |
+| Observed soundings (`build_obs_soundings.py`) | up to 6 | 24 | up to 144 |
 | GFK 7-day meteogram (`build_gfk_forecast_meteogram.py`) | 1 | 4 | 4 |
-| **Total** | | | **up to 2,198** |
+| **Total** | | | **up to 2,324** |
 
 **GFS forecast:** 8 map types x 20 forecast hours = 160 frames per run. Forecast hours are F006-F072 every 6 hours (12 frames per type) and F084-F168 every 12 hours (8 frames per type).
 
@@ -108,6 +107,4 @@ Number of figures ("frames") each builder produces per run, and per day at the s
 
 **BUFKIT soundings:** KGFK HRRR analysis sounding and KGFK HRRR composite sounding, 2 frames per run.
 
-**Observed soundings:** 1 frame per site, 6 sites (KBIS, KABR, KGGW, KUNR, KINL, KMPX).
-
-**Not currently scheduled:** `build_conus_headlines.py` (1 frame) and `build_conus_spc_outlooks.py` (3 frames, Days 1-3) are not run by any upload script.
+**Observed soundings:** 1 frame per site, 6 sites (KBIS, KABR, KGGW, KUNR, KINL, KMPX). Each site's 00Z/12Z data is fetched once and cached (`staged_figures/soundings/cache/`), then replotted every hour. All sounding frames (BUFKIT + observed) share the timestamp of the observed cycle on display, and move to the next cycle together once every site has reported (or 3 hours after the data is due), so old soundings are only deleted once their replacements are up.

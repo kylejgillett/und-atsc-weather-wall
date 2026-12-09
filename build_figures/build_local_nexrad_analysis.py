@@ -50,12 +50,13 @@ if project_root not in sys.path:
 
 # import modules from sub dirs
 from utils.utils import *
-from utils.map import map_builder
+from utils.map import map_builder, add_range_rings
+from utils.town_labels import add_town_labels
 from utils.figure import figure_builder
 from utils.colormaps import *
 from get_data.get_metars import get_metar_data
 from get_data.get_nexrad_from_aws import get_radar
-from utils.add_nws_headlines import add_nws_headlines
+from utils.add_nws_headlines import add_nws_headlines, add_nws_outlines
 
 #dt_past = datetime(2026, 9, 3, 18, 20)
 
@@ -75,10 +76,12 @@ center_lat = 47.5
 center_lon = -97.5
 box_size = 1.8
 
-fig, ax = map_builder(extent=[center_lon-box_size, center_lon+box_size, center_lat-box_size, center_lat+box_size], projection=ccrs.Mercator(),
+# web mercator: the same projection as the satellite tiles, so cartopy
+# draws them as-is instead of reprojecting the image (~5 s)
+fig, ax = map_builder(extent=[center_lon-box_size, center_lon+box_size, center_lat-box_size, center_lat+box_size], projection=ccrs.Mercator.GOOGLE,
                       counties=True, map_scale="10m", county_scale="5m", county_alpha=1, county_width=1.5,
-                      roads=True, road_alpha=0.5, road_color='navy', road_type="local", 
-                      satellite=True, dpi=150)  # full wall width (2160 px)
+                      roads=True, road_alpha=0.45, road_color='#E9DDBE', road_width=0.6, road_type="local", 
+                      satellite=True, satellite_alpha=0.6, dpi=150)  # full wall width (2160 px); dimmed satellite so radar stands out
 
 
 # placeholder so the figure still builds (says NO METARs) if the metar fetch fails
@@ -126,6 +129,57 @@ try:
     custom_layout.plot(stationplot, filtered_metars)
 except: 
     pass
+
+#################################
+# RANGE RINGS
+#################################
+ring_boxes = []
+try:
+    ring_boxes = add_range_rings(ax, radar_data.latitude['data'][0], radar_data.longitude['data'][0], ranges_km=(100, 200))
+except Exception as e:
+    print(f"    RANGE RINGS FAILED: {e}")
+
+#################################
+# NWS ALERTS
+#################################
+try:
+    # warning outlines over the scan, watch/advisory fills under it, legend in the map
+    add_nws_outlines(ax, legend_loc="upper left")
+except Exception as e:
+    print(f"    NWS ALERTS FAILED: {e}")
+
+#################################
+# TOWN LABELS
+#################################
+# the upper-left corner the alert legend can fill (its largest size: 6 rows
+# + "+N MORE"), kept clear whether or not alerts are up
+ALERT_LEGEND_AREA = (0.0, 0.77, 0.185, 1.0)
+
+# every METAR station this map can plot (a fixed list, saved from the
+# METAR feed), so names stay off station plots without depending on which
+# stations reported this hour
+METAR_STATIONS = os.path.join(project_root, "utils", "nexrad_metar_stations.csv")
+
+# the station-plot text around each station (temp up-left, dew down-left,
+# sky cover in the middle), in points: (left, right, below, above). measured
+# for 3-character values at fontsize 12, plus a little room. wind barbs can
+# cross a name; they draw on top of it
+STATION_TEXT_BOX = (25, 10, 17, 20)
+
+try:
+    # placed from static things only (map, towns, METAR station locations,
+    # range ring labels, legend corner), so the same names land in the
+    # same spots every run
+    station_lats, station_lons = np.loadtxt(METAR_STATIONS, delimiter=",", skiprows=1, usecols=(1, 2), unpack=True)
+    # the radar marker counts as one more station, so its town is named beside it
+    station_lats = np.append(station_lats, radar_data.latitude['data'][0])
+    station_lons = np.append(station_lons, radar_data.longitude['data'][0])
+    # fewer small MN towns, and a cap low enough that ND doesn't fill their spots
+    add_town_labels(ax, avoid=(station_lons, station_lats), avoid_size=STATION_TEXT_BOX,
+                    max_towns=36, state_min_pop={"MN": 2600},
+                    avoid_rects=[ALERT_LEGEND_AREA] + ring_boxes)
+except Exception as e:
+    print(f"    TOWN LABELS FAILED: {e}")
 
 #################################
 # PLOT RADAR DATA

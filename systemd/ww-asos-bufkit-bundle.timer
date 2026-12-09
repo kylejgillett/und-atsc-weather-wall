@@ -1,5 +1,5 @@
 [Unit]
-Description=Run Weather Wall ASOS and BUFKIT hourly
+Description=Run Weather Wall ASOS and Soundings hourly
 
 [Timer]
 OnCalendar=*-*-* *:50:00 UTC
