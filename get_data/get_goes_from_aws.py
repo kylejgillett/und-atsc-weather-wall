@@ -5,6 +5,7 @@
 
 from datetime import datetime, timedelta
 from pathlib import Path
+import time
 import cartopy.crs as ccrs
 import s3fs
 import numpy as np
@@ -13,6 +14,10 @@ import numpy as np
 # downloads go in the repo's temp_files/ folder. an absolute path, so it doesn't depend on
 # the working directory (jobs run from the repo root, where "../temp_files" is outside the repo)
 TEMP_DIR = Path(__file__).resolve().parents[1] / "temp_files"
+
+# downloaded scans older than this are deleted (each run wants the newest scan, so old
+# ones are never reused, and they'd otherwise fill the VM's disk)
+KEEP_HOURS = 3
 
 
 def _download_whole(fs, remote_file, local_file):
@@ -29,6 +34,18 @@ def _download_whole(fs, remote_file, local_file):
     finally:
         if part_file.exists():
             part_file.unlink()
+    _delete_old_scans(local_file.parent)
+
+
+def _delete_old_scans(folder, keep_hours=KEEP_HOURS):
+    # only GOES-19 scans (and leftover .part files), not anything else in the folder
+    cutoff = time.time() - keep_hours * 3600
+    for path in list(folder.glob("*_G19_*.nc")) + list(folder.glob("*_G19_*.nc.part")):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            pass  # another job got to it first
 
 # VISIBLE 
 def download_goes19_visible(year, day_of_year, hour, output_dir=TEMP_DIR, lookback_hours=2, sector='CONUS'):
