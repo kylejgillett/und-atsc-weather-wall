@@ -1,5 +1,5 @@
 ##########################################################
-#      CL61 CEILOMETER TIME-HEIGHT PLOT SCRIPT
+# CL61 CEILOMETER TIME-HEIGHT PLOT SCRIPT (WIDE LAYOUT)
 #  (c) KYLE J GILLETT, UNIVERSITY OF NORTH DAKOTA, 2026
 ##########################################################
 
@@ -30,7 +30,7 @@ if project_root not in sys.path:
 
 # import modules from sub dirs
 from utils.utils import *
-from utils.figure import figure_builder
+from utils.figure import wide_figure_builder
 from get_data.get_ceilometer_data import get_ceilometer_data
 from utils.style import *
 
@@ -70,7 +70,7 @@ def style_axis(ax, grid=True):
 # colorbar beside one panel, styled like figure_builder's
 def panel_colorbar(fig, ax, mappable, label, ticks=None, extend="both"):
     pos = ax.get_position()
-    cax = fig.add_axes([0.915, pos.y0, 0.016, pos.height], facecolor=FIGURE_BG)
+    cax = fig.add_axes([0.934, pos.y0, 0.011, pos.height], facecolor=FIGURE_BG)
     cbar = fig.colorbar(mappable, cax=cax, orientation="vertical", ticks=ticks, extend=extend, extendrect=True)
     cbar.ax.tick_params(axis="y", which="both", colors=TEXT_PRIMARY, labelsize=9, length=0, pad=6)
     for tick in cbar.ax.get_yticklabels():
@@ -89,12 +89,16 @@ def utc_tick_label(x, pos):
     return f"{tick:%H}Z"
 
 
-# two lines of text above a panel: the variable name, then how to read the colors
+# one line of text inside the top of a panel: the variable name, then how to read the colors
 def panel_subtitle(ax, name, color_key):
-    ax.text(0.0, 1.072, name, transform=ax.transAxes, ha="left", va="bottom",
-            fontsize=11.5, fontweight="bold", color=TEXT_PRIMARY)
-    ax.text(0.0, 1.014, color_key, transform=ax.transAxes, ha="left", va="bottom",
-            fontsize=11, fontweight="medium", color=TEXT_SECONDARY)
+    box = dict(facecolor=PANEL_BG, alpha=0.80, edgecolor="none", pad=3.5)
+    title = ax.annotate(name, xy=(0, 1), xycoords="axes fraction", xytext=(9, -8), textcoords="offset points", ha="left", va="top",
+                        fontsize=11.5, fontweight="bold", color=TEXT_PRIMARY, bbox=box, zorder=20)
+
+    # the color key starts where the name ends
+    name_width = title.get_window_extent(ax.figure.canvas.get_renderer()).width * 72 / ax.figure.dpi
+    ax.annotate(color_key, xy=(0, 1), xycoords="axes fraction", xytext=(21 + name_width, -8.5), textcoords="offset points", ha="left", va="top",
+                fontsize=11, fontweight="medium", color=TEXT_SECONDARY, bbox=box, zorder=20)
 
 
 
@@ -141,11 +145,11 @@ depol = np.ma.masked_where((snr < LDR_SNR_MIN) | ~np.isfinite(depol), depol)
 
 
 # build figure
-fig = plt.figure(figsize=(15, 10), dpi=100, facecolor=FIGURE_BG)  # 1500x1000 px: same as the maps, two-across on the wall
+fig = plt.figure(figsize=(21.6, 8.4), dpi=100, facecolor=FIGURE_BG)  # 2160x840 px: a full width row on the wall
 
 # define all axes
-ax1 = fig.add_axes([0.055, 0.490, 0.835, 0.340])
-ax2 = fig.add_axes([0.055, 0.090, 0.835, 0.340], sharex=ax1)
+ax1 = fig.add_axes([0.040, 0.483, 0.882, 0.368])
+ax2 = fig.add_axes([0.040, 0.093, 0.882, 0.368], sharex=ax1)
 
 for ax in [ax1, ax2]:
     style_axis(ax)
@@ -155,7 +159,7 @@ for ax in [ax1, ax2]:
 
 ax1.tick_params(axis="x", labelbottom=False)
 ax2.set_xlim(times[0], times[-1])
-ax2.xaxis.set_major_locator(mdates.HourLocator(byhour=range(0, 24, 3), tz=timezone.utc))
+ax2.xaxis.set_major_locator(mdates.HourLocator(byhour=range(0, 24, 2), tz=timezone.utc))
 ax2.xaxis.set_major_formatter(plt.FuncFormatter(utc_tick_label))
 
 
@@ -173,7 +177,7 @@ for layer in range(cloud_base_km.shape[1]):
 
 panel_subtitle(ax1, "ATTENUATED BACKSCATTER COEFFICIENT",
                "blue: haze & aerosol   •   green to orange: ice cloud, virga, snow   •   red: liquid cloud base, dense cloud")
-leg = ax1.legend(fontsize=10.5, loc="lower right", bbox_to_anchor=(1.0, 1.008), borderaxespad=0, frameon=False, handletextpad=0.2, markerscale=3.5)
+leg = ax1.legend(fontsize=10.5, loc="upper right", bbox_to_anchor=(0.996, 0.985), borderaxespad=0, facecolor=PANEL_BG, edgecolor="none", framealpha=0.80, handletextpad=0.2, markerscale=3.5)
 for text in leg.get_texts():
     text.set_fontweight("bold")
     text.set_color(TEXT_PRIMARY)
@@ -213,7 +217,7 @@ filename = build_filename("staged_figures/ceilometer/", "ceilometer", now_utc)
 ###########################
 # BUILD FIG
 ###########################
-figure_builder(
+wide_figure_builder(
     fig,
     ax1,
     title=f"Clifford Hall {hours} hr Ceilometer Timeseries",

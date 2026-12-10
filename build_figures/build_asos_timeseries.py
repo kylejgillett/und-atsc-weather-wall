@@ -1,5 +1,5 @@
 ##########################################################
-#          ASOS/AWOS TIMESERIES PLOT SCRIPT
+#     ASOS/AWOS TIMESERIES PLOT SCRIPT (WIDE LAYOUT)
 #  (c) KYLE J GILLETT, UNIVERSITY OF NORTH DAKOTA, 2025
 ##########################################################
 
@@ -34,7 +34,7 @@ if project_root not in sys.path:
 
 # import modules from sub dirs
 from utils.utils import *
-from utils.figure import figure_builder
+from utils.figure import wide_figure_builder
 from get_data.get_asos_obs import get_asos_obs
 from utils.style import *
 
@@ -46,8 +46,8 @@ TEXT_OUTLINE = [withStroke(linewidth=2.2, foreground=PANEL_BG)]
 LOCAL_TZ = "America/Chicago"
 
 # axes span (figure fraction); legends sit in the column to the right
-AX_LEFT = 0.055
-AX_WIDTH = 0.800
+AX_LEFT = 0.040
+AX_WIDTH = 0.848
 
 INHG_TO_MB = 33.8639
 
@@ -202,13 +202,13 @@ for id_num, station_id in enumerate(stations):
 
 
     # build figure
-    fig = plt.figure(figsize=(15, 10), dpi=100, facecolor=FIGURE_BG)  # 1500x1000 px: same as the maps, two-across on the wall
+    fig = plt.figure(figsize=(21.6, 8.4), dpi=100, facecolor=FIGURE_BG)  # 2160x840 px: a full width row on the wall
 
     # define all axes: temperature, a sky / weather / visibility / precip strip, wind, and pressure
-    ax1 = fig.add_axes([AX_LEFT, 0.565, AX_WIDTH, 0.280])
-    ax2 = fig.add_axes([AX_LEFT, 0.405, AX_WIDTH, 0.145], sharex=ax1)
-    ax3 = fig.add_axes([AX_LEFT, 0.240, AX_WIDTH, 0.150], sharex=ax1)
-    ax4 = fig.add_axes([AX_LEFT, 0.105, AX_WIDTH, 0.120], sharex=ax1)
+    ax1 = fig.add_axes([AX_LEFT, 0.584, AX_WIDTH, 0.258])
+    ax2 = fig.add_axes([AX_LEFT, 0.421, AX_WIDTH, 0.145], sharex=ax1)
+    ax3 = fig.add_axes([AX_LEFT, 0.248, AX_WIDTH, 0.155], sharex=ax1)
+    ax4 = fig.add_axes([AX_LEFT, 0.093, AX_WIDTH, 0.137], sharex=ax1)
 
 
     # apply base settings to all axes
@@ -219,7 +219,7 @@ for id_num, station_id in enumerate(stations):
     ax1.tick_params(axis="x", labelbottom=False)
     ax2.tick_params(axis="x", bottom=False, labelbottom=False)
     ax3.tick_params(axis="x", labelbottom=False)
-    ax4.xaxis.set_major_locator(mdates.HourLocator(byhour=[0, 12], tz=timezone.utc))
+    ax4.xaxis.set_major_locator(mdates.HourLocator(byhour=[0, 6, 12, 18], tz=timezone.utc))
     ax4.xaxis.set_major_formatter(FuncFormatter(utc_tick_label))
     ax4.set_xlim(start, end)
 
@@ -374,7 +374,7 @@ for id_num, station_id in enumerate(stations):
     # fixed-length arrows every 6 hr pointing the way the wind blows toward
     wind_idx = get_annotation_indices(df, interval="6h")
     ax3.quiver(times.iloc[wind_idx], np.full(len(wind_idx), wind_max * 0.86), df["u_norm"].iloc[wind_idx], df["v_norm"].iloc[wind_idx],
-               pivot="middle", scale=1 / 0.24, scale_units="inches", width=0.0022, headwidth=4.5, headlength=4.5, headaxislength=4,
+               pivot="middle", scale=1 / 0.24, scale_units="inches", width=0.0013, headwidth=4.5, headlength=4.5, headaxislength=4,
                color=TEXT_PRIMARY, zorder=6, path_effects=[withStroke(linewidth=1.6, foreground=PANEL_BG)])
 
     # peak gust of each local day
@@ -451,7 +451,7 @@ for id_num, station_id in enumerate(stations):
     ###########################
     # BUILD FIG
     ###########################
-    figure_builder(
+    wide_figure_builder(
         fig,
         ax1,
         title=f"{hours} hr Surface Observations",
