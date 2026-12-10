@@ -22,6 +22,10 @@ project_root = os.path.abspath(os.path.join(script_dir, ".."))
 # where each file sits while it's being read, files are deleted straight after (temp_files is git-ignored)
 LOCAL_DIR = os.path.join(project_root, "temp_files", "ceilometer")
 
+# the averaged profiles from each file are kept here (one small file per raw file, about
+# 10 MB for 24 hours), so a run only downloads the files that are new since the last one
+CACHE_DIR = os.path.join(LOCAL_DIR, "cache")
+
 # server settings come from the environment (~/.config/weather-wall/env on the VM)
 # so the read-only login never lands in the repo:
 #   CEILOMETER_FTP_HOST   server hostname (stormlight.atmos.und.edu)
@@ -167,6 +171,61 @@ def read_ceilometer_file(path, max_range_m=None, time_bin=12, range_bin=5):
 
 
 
+# the averaged profiles of one raw file, from the cache. None if they aren't cached
+def read_cached_profiles(name):
+
+    path = os.path.join(CACHE_DIR, name)
+    if not os.path.exists(path):
+        return None
+
+    try:
+        with xr.open_dataset(path, engine="netcdf4") as ds:
+            return ds.load()
+    except Exception as e:
+        # a cache file that can't be read is thrown out, the raw file is downloaded again
+        print(f"    WARNING: REMOVING UNREADABLE CEILOMETER CACHE FILE {name}.....{str(e).splitlines()[0][:80]}")
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return None
+
+
+
+# save the averaged profiles of one raw file to the cache. written to a .part file and
+# renamed when complete, so a run that is killed never leaves half a cache file behind.
+# the cache only saves time, so a failed save never stops the figure
+def save_cached_profiles(name, ds):
+
+    path = os.path.join(CACHE_DIR, name)
+    part_path = path + ".part"
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        ds.to_netcdf(part_path, engine="netcdf4")
+        os.replace(part_path, path)
+    except Exception as e:
+        print(f"    WARNING: COULD NOT CACHE CEILOMETER PROFILES {name}.....{str(e).splitlines()[0][:80]}")
+        if os.path.exists(part_path):
+            os.remove(part_path)
+
+
+
+# remove cached profiles that are older than the plot window (and any leftover .part files)
+def clear_old_cached_profiles(cutoff):
+
+    if not os.path.isdir(CACHE_DIR):
+        return
+
+    for name in os.listdir(CACHE_DIR):
+        valid = file_time(name)
+        if name.endswith(".part") or (valid is not None and valid < cutoff):
+            try:
+                os.remove(os.path.join(CACHE_DIR, name))
+            except OSError:
+                pass
+
+
+
 # remove any ceilometer files left in the download folder (e.g. from a run that was killed)
 def clear_ceilometer_files():
 
@@ -178,8 +237,9 @@ def clear_ceilometer_files():
 
 
 # fetch + read the last `hours` hours of data.
-# the raw files are big (about 6 MB each, 800 MB for 24 hours) so nothing is kept on disk:
-# each file is downloaded, averaged down into memory and deleted before the next one is fetched
+# the raw files are big (about 6 MB each, 800 MB for 24 hours) so none of them are kept on disk:
+# each file is downloaded, averaged down into memory and deleted before the next one is fetched.
+# only the averaged profiles are kept (CACHE_DIR), so the next run downloads just the new files
 def get_ceilometer_data(hours=24, max_range_m=None, max_retries=4):
 
     os.makedirs(LOCAL_DIR, exist_ok=True)
@@ -188,8 +248,11 @@ def get_ceilometer_data(hours=24, max_range_m=None, max_retries=4):
     # one extra file back, a file can hold data from either side of the time in its name
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours, minutes=2 * FILE_MINUTES)
 
+    clear_old_cached_profiles(cutoff)
+
     # files already read, kept across retries so a dropped connection picks up where it left off
     finished = {}
+    downloaded = 0
 
     for attempt in range(1, max_retries + 1):
 
@@ -198,19 +261,36 @@ def get_ceilometer_data(hours=24, max_range_m=None, max_retries=4):
         try:
             ftps = connect_ceilometer_ftps()
 
-            for valid, name in list_ceilometer_files(ftps):
-                if valid < cutoff or name in finished:
+            files = [(valid, name) for valid, name in list_ceilometer_files(ftps) if valid >= cutoff]
+
+            # the newest file may still be arriving on the server, so it is
+            # downloaded again every run and never cached
+            newest = files[-1][1] if files else None
+
+            for valid, name in files:
+                if name in finished:
                     continue
+
+                if name != newest:
+                    cached = read_cached_profiles(name)
+                    if cached is not None:
+                        finished[name] = cached
+                        continue
 
                 local_path = os.path.join(LOCAL_DIR, name)
                 try:
                     with open(local_path, "wb") as f:
                         ftps.retrbinary(f"RETR {name}", f.write)
-                    finished[name] = read_ceilometer_file(local_path, max_range_m=max_range_m)
+                    # every level is kept here, so the cache works for any max_range_m
+                    finished[name] = read_ceilometer_file(local_path)
+                    downloaded += 1
                 finally:
                     # pitch the raw file whether or not the download & read worked
                     if os.path.exists(local_path):
                         os.remove(local_path)
+
+                if finished[name] is not None and name != newest:
+                    save_cached_profiles(name, finished[name])
 
             break
 
@@ -242,8 +322,14 @@ def get_ceilometer_data(hours=24, max_range_m=None, max_retries=4):
     if not datasets:
         raise RuntimeError("NO READABLE CEILOMETER FILES")
 
+    print(f"    CEILOMETER FILES.....{downloaded} DOWNLOADED, {len(finished) - downloaded} FROM CACHE")
+
     ds = xr.concat(datasets, dim="time", join="override").sortby("time")
     ds = ds.drop_duplicates("time")
+
+    # only keep the levels that will be plotted
+    if max_range_m is not None:
+        ds = ds.sel(range=slice(0, max_range_m))
 
     # trim to the requested window
     start = np.datetime64(datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours))
