@@ -118,3 +118,10 @@ cape_colors = [
 ]
 
 cape_cmap = LinearSegmentedColormap.from_list("cape_cmap", cape_colors, N=256)
+
+
+
+# GOES infrared brightness temperature, for vmin=-70, vmax=30 (C): white for cold (high, deep)
+# cloud tops, dark for warm ground and water. greyscale so it can't be mistaken for radar
+goes_ir_colors = [(0.00, '#FFFFFF'), (0.35, '#C8C8C8'), (0.70, '#707070'), (1.00, '#101010')]
+goes_ir_cmap = LinearSegmentedColormap.from_list("goes_ir_cmap", goes_ir_colors, N=256)

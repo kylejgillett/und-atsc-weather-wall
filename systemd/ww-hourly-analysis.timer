@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Weather Wall Hourly Analysis hourly
+
+[Timer]
+OnCalendar=*-*-* *:50:00 UTC
+AccuracySec=1s
+Unit=ww-hourly-analysis.service
+
+[Install]
+WantedBy=timers.target

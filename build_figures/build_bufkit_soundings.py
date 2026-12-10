@@ -24,6 +24,26 @@ project_root = os.path.abspath(os.path.join(script_dir, ".."))
 if project_root not in sys.path:
     sys.path.append(project_root)
 
+from utils.utils import *
+from utils.style import *
+import matplotlib.pyplot as plt
+
+# Weather Wall watermark and UND logo on every sounding figure
+spy.set_watermark(**SOUNDING_WATERMARK, logo=os.path.join(project_root, "utils", "images", "und-logo.png"))
+
+
+utc_now = datetime.now(timezone.utc)
+
+# every sounding graphic shares the timestamp of the observed cycle on
+# display, picked by build_obs_soundings.py (which runs first)
+CYCLE_FILE = os.path.join(project_root, "staged_figures", "soundings", "cache", "cycle.txt")
+try:
+    with open(CYCLE_FILE) as f:
+        set_date = datetime.strptime(f.read().strip(), "%Y%m%d%H").replace(tzinfo=timezone.utc)
+except (OSError, ValueError):
+    # no cycle picked yet (e.g. run by hand): the latest 00z/12z
+    set_date = utc_now.replace(hour=0 if utc_now.hour < 12 else 12, minute=0, second=0, microsecond=0)
+
 
 
 #################################
@@ -31,8 +51,15 @@ if project_root not in sys.path:
 #################################
 gfk_data = spy.get_bufkit_data('hrrr', "kgfk", 1)
 
-spy.build_sounding(gfk_data, special_parcels='simple', map_zoom=1, color_blind=True, radar='mosaic',
-                   save=True, filename="staged_figures/soundings/gfk_rap_sounding.png")
+snd_date = gfk_data['site_info']['valid-time']
+snd_dt = datetime(int(snd_date[0]), int(snd_date[1]), int(snd_date[2]), int(snd_date[3]), tzinfo=timezone.utc)
+
+analysis_filename = build_filename("staged_figures/soundings/", "sounding", set_date, variant="01-anl-kgfk")
+
+# grid.color mutes the skew-t grid lines (the theme doesn't cover them)
+with plt.rc_context({"grid.color": GRID_COLOR}):
+    spy.build_sounding(gfk_data, special_parcels='simple', dark_mode=True, map_zoom=1, color_blind=True, radar='mosaic', mode='auto',
+                       theme=SOUNDING_THEME, save=True, filename=analysis_filename)
 print("    FINISHED GFK BUFKIT SOUNDING")
 #############################################################################################################################################################################
 #############################################################################################################################################################################
@@ -44,7 +71,6 @@ print("    FINISHED GFK BUFKIT SOUNDING")
 # KGFK BUFKIT SOUNDING COMPOSITE
 #################################
 
-utc_now = datetime.now(timezone.utc)
 offsets = [24, 18, 12, 6]
 
 datas = []
@@ -62,8 +88,14 @@ for hrs in offsets:
 
 datas.append(gfk_data)
 
-spy.build_composite(datas, cmap='copper_r', lw_to_use=[4 for data in datas], alphas_to_use=[1, 0.9, 0.8, 0.7, 0.6][::-1],
-                   save=True, filename="staged_figures/soundings/gfk_rap_composite_sounding.png")
+snd_date = datas[-1]['site_info']['valid-time']
+snd_dt = datetime(int(snd_date[0]), int(snd_date[1]), int(snd_date[2]), int(snd_date[3]), tzinfo=timezone.utc)
+
+composite_filename = build_filename("staged_figures/soundings/", f"sounding", set_date, variant='02-cmp-kgfk')
+
+with plt.rc_context({"grid.color": GRID_COLOR}):
+    spy.build_composite(datas, cmap='viridis', dark_mode=True, lw_to_use=[4 for data in datas], alphas_to_use=[1, 0.9, 0.8, 0.7, 0.6][::-1],
+                        theme=SOUNDING_THEME, save=True, filename=composite_filename)
 
 
 print("    FINISHED GFK EVOLUTION COMPOSITE SOUNDING")

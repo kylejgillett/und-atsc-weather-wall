@@ -19,22 +19,31 @@ import fsspec
 from datetime import datetime, timedelta, timezone
 
 
-def get_radar(date=datetime.now(timezone.utc), nexrad_site="KMVX"):
+def get_radar(date=None, nexrad_site="KMVX", max_age=timedelta(hours=2)):
 
-    curr_dt = date
-    time = curr_dt.strftime('%H%M')
-    datestr = curr_dt.strftime('%Y%m%d')
+    # now, unless a time is given (a default of datetime.now() would be
+    # set once, when this module is imported)
+    curr_dt = date if date is not None else datetime.now(timezone.utc)
+    oldest_dt = curr_dt - max_age
 
     fs = fsspec.filesystem('s3', anon=True)
-    # try current time, then fallback to previous hour if needed
-    time_candidates = [curr_dt + timedelta(minutes=delta) for delta in range(-120, 0)]
 
+    # list the site's folder for each UTC day in the window (one request
+    # each, ~100-300 files a day) instead of searching minute by minute
+    days = sorted({oldest_dt.date(), curr_dt.date()})
     files = []
-    for t in time_candidates:
-        prefix = t.strftime(f"s3://unidata-nexrad-level2/%Y/%m/%d/{nexrad_site}/{nexrad_site}%Y%m%d_%H%M")
-        matches = fs.glob(prefix + "*")
-        matches = [f for f in matches if not f.endswith('_MDM')]
-        files.extend(matches)
+    for day in days:
+        try:
+            listing = fs.ls(f"unidata-nexrad-level2/{day:%Y/%m/%d}/{nexrad_site}/", detail=False)
+        except FileNotFoundError:
+            continue
+        files.extend(f for f in listing if not f.endswith('_MDM'))
+
+    # keep scans from the last max_age (scan time is in the file name,
+    # e.g. KMVX20261209_114330_V06)
+    oldest_name = f"{nexrad_site}{oldest_dt:%Y%m%d_%H%M%S}"
+    newest_name = f"{nexrad_site}{curr_dt:%Y%m%d_%H%M%S}"
+    files = [f for f in files if oldest_name <= f.split('/')[-1][:len(oldest_name)] <= newest_name]
 
     if files:
         files = sorted(files)
@@ -42,7 +51,8 @@ def get_radar(date=datetime.now(timezone.utc), nexrad_site="KMVX"):
     else:
         raise FileNotFoundError("    > RADAR ERROR: No single-site radar scan found")
 
-    radar = pyart.io.read_nexrad_archive("s3://" + file)
+    # only the lowest sweep is plotted, so only read that one
+    radar = pyart.io.read_nexrad_archive("s3://" + file, scans=[0])
 
     # extract timestamp from filename
     scan_time = str(file[51:53] + ':' + file[53:55])
