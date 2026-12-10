@@ -1,7 +1,7 @@
 diff -ru a/src/sounderpy/plot/components.py b/src/sounderpy/plot/components.py
---- a/src/sounderpy/plot/components.py	2026-11-18 08:33:34.000000000 -0600
-+++ b/src/sounderpy/plot/components.py	2026-11-18 14:37:40.681360368 -0600
-@@ -2128,7 +2128,7 @@
+--- a/src/sounderpy/plot/components.py	2026-12-10 06:48:06.000000000 -0600
++++ b/src/sounderpy/plot/components.py	2026-12-10 08:12:40.565149302 -0600
+@@ -2433,7 +2433,7 @@
  
  
  
@@ -10,7 +10,7 @@ diff -ru a/src/sounderpy/plot/components.py b/src/sounderpy/plot/components.py
      """Add the watermark text to a figure (in figure fractions) or an axis (in axis fractions, behind its data)."""
      if not WATERMARK["show"]:
          return
-@@ -2147,7 +2147,7 @@
+@@ -2452,7 +2452,7 @@
          _fit_text(text, target, max_x - x)
  
  
@@ -20,18 +20,18 @@ diff -ru a/src/sounderpy/plot/components.py b/src/sounderpy/plot/components.py
      data_source = site_info.get("data-source")
      if not data_source:
 diff -ru a/src/sounderpy/plot/style.py b/src/sounderpy/plot/style.py
---- a/src/sounderpy/plot/style.py	2026-11-18 08:33:34.000000000 -0600
-+++ b/src/sounderpy/plot/style.py	2026-11-18 14:37:40.681360368 -0600
-@@ -210,7 +210,7 @@
+--- a/src/sounderpy/plot/style.py	2026-12-10 06:48:06.000000000 -0600
++++ b/src/sounderpy/plot/style.py	2026-12-10 08:12:40.565149302 -0600
+@@ -233,7 +233,7 @@
                          "moisture_table": (0.53, -0.13, 0.15, 0.23),
                          "kinematics_table": (0.68, -0.13, 0.265, 0.23),
-                         "indices_box": (1.094, 0.10, 0.112, 0.151),
+                         "indices_box": (1.094, 0.10, 0.112, 0.19),
 -                        "logo": (0.115, -0.135, 0.05, 0.05),
 +                        "logo": (0.124, -0.135, 0.05, 0.05),
                          "margin": (0.1136, -0.1454, 1.1064, 1.1639)}
  
  # axis positions for the hodograph and VAD figures, as figure fractions
-@@ -236,8 +236,8 @@
+@@ -274,8 +274,8 @@
                                "table_row_height": 0.03,
                                "title_x": (0.1237, 1.206),
                                "subtitle_fontsize": FONT_SIZES["subtitle"],
