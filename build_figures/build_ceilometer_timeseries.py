@@ -37,7 +37,8 @@ from utils.style import *
 
 # plot settings
 hours = 24
-max_height_km = 12
+max_height_km = 15      # top of the full depth panels (the CL61 reports up to 15.7 km)
+low_height_km = 4       # top of the boundary layer panels
 M_TO_KM = 0.001
 
 # color limits
@@ -47,6 +48,14 @@ LDR_MIN, LDR_MAX = 0.0, 0.6         # linear depolarization ratio
 # at that height. The depolarization ratio needs a stronger signal than the backscatter does
 BETA_SNR_MIN = 3
 LDR_SNR_MIN = 6
+
+# what each stretch of a color scale usually is, written beside the colorbars as (lower edge, label).
+# the label's second line is the one drawn next to the bar.
+# depolarization ranges are from figure 19 of the CL61 user guide, backscatter ranges are approximate
+BETA_BANDS = [(BETA_MIN, "HAZE, SMOKE\nAEROSOL"), (1e-6, "VIRGA, SNOW\nCLOUD ICE"), (1e-5, "DENSE CLOUD\nCLOUD LIQUID")]
+LDR_BANDS = [(LDR_MIN, "HAZE\nLIQUID"), (0.1, "DUST\nRAIN"), (0.2, "MIX, DUST\nSNOW / ICE"), (0.4, "GRAUPEL\nICE CRYSTALS")]
+# the same depolarization ranges as one word each, for the footer statistics
+LDR_TYPES = [(0.4, "ice"), (0.2, "snow/ice"), (0.1, "rain/mixed"), (LDR_MIN, "liquid")]
 
 # site metadata for the figure subtitle
 site_name = "Vaisala CL61 Ceilometer Backscatter & Depolarization"
@@ -67,8 +76,9 @@ def style_axis(ax, grid=True):
         ax.grid(True, color=GRID_COLOR, linewidth=0.8, alpha=0.35)
 
 
-# colorbar beside one panel, styled like figure_builder's
-def panel_colorbar(fig, ax, mappable, label, ticks=None, extend="both"):
+# colorbar beside one panel, styled like figure_builder's. `bands` are written down its right
+# side in place of an axis label, with a break in the bar where one band meets the next
+def panel_colorbar(fig, ax, mappable, bands, vmax, log=False, ticks=None, extend="both"):
     pos = ax.get_position()
     cax = fig.add_axes([0.934, pos.y0, 0.011, pos.height], facecolor=FIGURE_BG)
     cbar = fig.colorbar(mappable, cax=cax, orientation="vertical", ticks=ticks, extend=extend, extendrect=True)
@@ -77,7 +87,16 @@ def panel_colorbar(fig, ax, mappable, label, ticks=None, extend="both"):
         tick.set_fontweight("bold")
     cbar.outline.set_edgecolor(COLORBAR_EDGE)
     cbar.outline.set_linewidth(0.9)
-    cax.text(3.4, 0.5, label, ha="left", va="center", rotation=270, color=TEXT_PRIMARY, fontsize=11, fontweight="bold", transform=cax.transAxes)
+
+    edges = [edge for edge, label in bands] + [vmax]
+    for (low, label), high in zip(bands, edges[1:]):
+        middle = np.sqrt(low * high) if log else (low + high) / 2
+        cax.text(3.3, middle, label, transform=cax.get_yaxis_transform(), ha="left", va="center", rotation=270, fontsize=7,
+                 fontweight="bold", color=TEXT_SECONDARY, linespacing=1.3, multialignment="center")
+    for edge in edges[1:-1]:
+        cax.plot([0, 1], [edge, edge], transform=cax.get_yaxis_transform(), color=FIGURE_BG, linewidth=1.6)
+        cax.plot([3.3, 4.7], [edge, edge], transform=cax.get_yaxis_transform(), color=TEXT_MUTED, linewidth=1.0, clip_on=False)
+
     return cbar
 
 
@@ -89,16 +108,19 @@ def utc_tick_label(x, pos):
     return f"{tick:%H}Z"
 
 
-# one line of text inside the top of a panel: the variable name, then how to read the colors
-def panel_subtitle(ax, name, color_key):
-    box = dict(facecolor=PANEL_BG, alpha=0.80, edgecolor="none", pad=3.5)
-    title = ax.annotate(name, xy=(0, 1), xycoords="axes fraction", xytext=(9, -8), textcoords="offset points", ha="left", va="top",
-                        fontsize=11.5, fontweight="bold", color=TEXT_PRIMARY, bbox=box, zorder=20)
+# one line of text inside the top of a panel
+def panel_title(ax, title):
+    ax.annotate(title, xy=(0, 1), xycoords="axes fraction", xytext=(9, -8), textcoords="offset points", ha="left", va="top",
+                fontsize=11.5, fontweight="bold", color=TEXT_PRIMARY, zorder=20,
+                bbox=dict(facecolor=PANEL_BG, alpha=0.80, edgecolor="none", pad=3.5))
 
-    # the color key starts where the name ends
-    name_width = title.get_window_extent(ax.figure.canvas.get_renderer()).width * 72 / ax.figure.dpi
-    ax.annotate(color_key, xy=(0, 1), xycoords="axes fraction", xytext=(21 + name_width, -8.5), textcoords="offset points", ha="left", va="top",
-                fontsize=11, fontweight="medium", color=TEXT_SECONDARY, bbox=box, zorder=20)
+
+# median depolarization ratio with the particle type it points to, for the footer statistics
+def depol_summary(values):
+    ldr = np.ma.median(values)
+    if np.ma.is_masked(ldr):
+        return "--"
+    return f"{ldr:.2f} ({next(name for edge, name in LDR_TYPES if ldr >= edge)})"
 
 
 
@@ -147,64 +169,83 @@ depol = np.ma.masked_where((snr < LDR_SNR_MIN) | ~np.isfinite(depol), depol)
 # build figure
 fig = plt.figure(figsize=(21.6, 8.4), dpi=100, facecolor=FIGURE_BG)  # 2160x840 px: a full width row on the wall
 
-# define all axes
-ax1 = fig.add_axes([0.040, 0.483, 0.882, 0.368])
-ax2 = fig.add_axes([0.040, 0.093, 0.882, 0.368], sharex=ax1)
+# define all axes: one column for the full depth and one for the boundary layer,
+# each with a backscatter panel over a depolarization panel
+COLUMNS = [(0.040, max_height_km, 3, f"0 TO {max_height_km} km"), (0.500, low_height_km, 1, f"LOWEST {low_height_km} km")]
+beta_axes = []
+depol_axes = []
+for left, top_km, tick_km, depth in COLUMNS:
+    for row_axes, bottom in [(beta_axes, 0.489), (depol_axes, 0.107)]:
+        ax = fig.add_axes([left, bottom, 0.422, 0.362])
+        style_axis(ax)
+        ax.set_ylim(0, top_km)
+        ax.yaxis.set_major_locator(plt.MultipleLocator(tick_km))
+        ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:g}"))
+        ax.set_xlim(times[0], times[-1])
+        ax.xaxis.set_major_locator(mdates.HourLocator(byhour=range(0, 24, 3), tz=timezone.utc))
+        ax.xaxis.set_major_formatter(plt.FuncFormatter(utc_tick_label))
+        row_axes.append(ax)
 
-for ax in [ax1, ax2]:
-    style_axis(ax)
-    ax.set_ylim(0, max_height_km)
+for ax in beta_axes:
+    ax.tick_params(axis="x", labelbottom=False)
+for ax in [beta_axes[0], depol_axes[0]]:
     ax.set_ylabel("HEIGHT (km AGL)", color=TEXT_SECONDARY, fontsize=12, fontweight="bold")
-    ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:g}"))
-
-ax1.tick_params(axis="x", labelbottom=False)
-ax2.set_xlim(times[0], times[-1])
-ax2.xaxis.set_major_locator(mdates.HourLocator(byhour=range(0, 24, 2), tz=timezone.utc))
-ax2.xaxis.set_major_formatter(plt.FuncFormatter(utc_tick_label))
 
 
 ###########################
-# BACKSCATTER AXIS
+# BACKSCATTER AXES
 ###########################
-beta_mesh = ax1.pcolormesh(mesh_times, height_km, beta_att.T, cmap="turbo", norm=LogNorm(vmin=BETA_MIN, vmax=BETA_MAX),
-                           shading="nearest", rasterized=True)
-panel_colorbar(fig, ax1, beta_mesh, "Backscatter (1/m·sr)")
+for ax, (left, top_km, tick_km, depth) in zip(beta_axes, COLUMNS):
+    beta_mesh = ax.pcolormesh(mesh_times, height_km, beta_att.T, cmap="turbo", norm=LogNorm(vmin=BETA_MIN, vmax=BETA_MAX),
+                              shading="nearest", rasterized=True)
 
-# cloud bases
-for layer in range(cloud_base_km.shape[1]):
-    ax1.scatter(times, cloud_base_km[:, layer], s=5, color=TEXT_PRIMARY, edgecolors="k", linewidths=0.3, zorder=5,
-                label="CLOUD BASE" if layer == 0 else None)
+    # cloud bases
+    for layer in range(cloud_base_km.shape[1]):
+        ax.scatter(times, cloud_base_km[:, layer], s=16, color=TEXT_PRIMARY, edgecolors="k", linewidths=0.4, zorder=5,
+                   label="CLOUD BASE" if layer == 0 else None)
 
-panel_subtitle(ax1, "ATTENUATED BACKSCATTER COEFFICIENT",
-               "blue: haze & aerosol   •   green to orange: ice cloud, virga, snow   •   red: liquid cloud base, dense cloud")
-leg = ax1.legend(fontsize=10.5, loc="upper right", bbox_to_anchor=(0.996, 0.985), borderaxespad=0, facecolor=PANEL_BG, edgecolor="none", framealpha=0.80, handletextpad=0.2, markerscale=3.5)
+    panel_title(ax, f"ATTENUATED BACKSCATTER (1/m·sr)   •   {depth}")
+
+panel_colorbar(fig, beta_axes[-1], beta_mesh, BETA_BANDS, BETA_MAX, log=True)
+leg = beta_axes[-1].legend(fontsize=10.5, loc="upper right", bbox_to_anchor=(0.996, 0.985), borderaxespad=0, facecolor=PANEL_BG, edgecolor="none", framealpha=0.80, handletextpad=0.2, markerscale=2)
 for text in leg.get_texts():
     text.set_fontweight("bold")
     text.set_color(TEXT_PRIMARY)
 
 
 ###########################
-# DEPOLARIZATION AXIS
+# DEPOLARIZATION AXES
 ###########################
-depol_mesh = ax2.pcolormesh(mesh_times, height_km, depol.T, cmap="viridis", norm=Normalize(vmin=LDR_MIN, vmax=LDR_MAX),
-                            shading="nearest", rasterized=True)
-panel_colorbar(fig, ax2, depol_mesh, "Depolarization Ratio", ticks=np.arange(LDR_MIN, LDR_MAX + 0.01, 0.1), extend="max")
+for ax, (left, top_km, tick_km, depth) in zip(depol_axes, COLUMNS):
+    depol_mesh = ax.pcolormesh(mesh_times, height_km, depol.T, cmap="viridis", norm=Normalize(vmin=LDR_MIN, vmax=LDR_MAX),
+                               shading="nearest", rasterized=True)
+    panel_title(ax, f"LINEAR DEPOLARIZATION RATIO   •   {depth}")
 
-panel_subtitle(ax2, "LINEAR DEPOLARIZATION RATIO",
-               "PARTICLE SHAPE: purple (below 0.1): liquid droplets, haze   •   blue (0.1 to 0.3): dust, smoke, mixed liquid & ice"
-               "   •   green to yellow (above 0.3): ice crystals, snow")
+panel_colorbar(fig, depol_axes[-1], depol_mesh, LDR_BANDS, LDR_MAX, ticks=np.arange(LDR_MIN, LDR_MAX + 0.01, 0.1), extend="max")
 
 
 ###########################
 # LATEST OB TEXT
 ###########################
+# the lowest two cloud bases of the latest profile (the footer has room for two)
 latest_bases = cloud_base_km[-1]
-latest_bases = latest_bases[np.isfinite(latest_bases) & (latest_bases > 0)]
+latest_bases = np.sort(latest_bases[np.isfinite(latest_bases) & (latest_bases > 0)])[:2]
 if latest_bases.size > 0:
-    bases_str = "   •   ".join(f"{base:.2f} km" for base in np.sort(latest_bases))
+    bases_str = ", ".join(f"{base:.2f} km" for base in latest_bases)
 else:
     bases_str = "NONE DETECTED"
-textstr = f"Latest Cloud Bases (AGL):    {bases_str}"
+
+# 24 hr statistics: the lowest base, and how much of the time a base was detected overhead
+all_bases = np.where(cloud_base_km > 0, cloud_base_km, np.nan)
+cloud_overhead = np.isfinite(all_bases).any(axis=1)
+lowest_str = f"{np.nanmin(all_bases):.2f} km" if cloud_overhead.any() else "--"
+
+textstr = (f"Latest Ob:   "
+    f"CLOUD BASE {bases_str}  •  "
+    f"24HR LOWEST BASE {lowest_str}  •  "
+    f"24HR CLOUD OVERHEAD {100 * cloud_overhead.mean():.0f}%  •  "
+    f"24HR DEPOL ABOVE 2 KM {depol_summary(depol[:, height_km > 2])}  •  "
+    f"LOWEST 1 KM {depol_summary(depol[:, height_km <= 1])}")
 
 
 ###########################
@@ -219,7 +260,7 @@ filename = build_filename("staged_figures/ceilometer/", "ceilometer", now_utc)
 ###########################
 wide_figure_builder(
     fig,
-    ax1,
+    beta_axes[0],
     title=f"Clifford Hall {hours} hr Ceilometer Timeseries",
     subtitle=f"{site_name} • {site_info}",
     valid=(f"Valid • {latest_time.strftime('%Y-%m-%d %H:%MZ')}"),
