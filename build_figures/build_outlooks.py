@@ -12,7 +12,7 @@ import warnings
 warnings.filterwarnings("ignore")
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import cartopy.crs as ccrs
 import matplotlib.pyplot as plt
 
@@ -28,7 +28,7 @@ from utils.utils import *
 from utils.map import map_builder
 from utils.figure import figure_builder
 from get_data.get_outlooks import *
-from utils.style import UND_GREEN
+from utils.style import UND_GREEN, TEXT_SECONDARY, FIGURE_BG, DIVIDER_COLOR
 
 now_utc = datetime.now(timezone.utc)
 
@@ -106,145 +106,75 @@ FLASH_DROUGHT_LABELS = ["INIT.\nOF\nRAPID\nDRYING", "EXTND\nRAPID\nDRYING", "DVL
 #############################################################################################################################################################################
 #############################################################################################################################################################################
 #################################
-# BUILD SPC DAY 1 CONVECTIVE OUTLOOK
+# BUILD SPC DAY 1-3 CONVECTIVE OUTLOOKS
 #################################
-outlook = get_spc_convective_outlook(day=1)
+# fetch all three first, so each can be checked against Day 1
+spc_outlooks = {day: get_spc_convective_outlook(day=day) for day in [1, 2, 3]}
 
-if outlook is not None:
-    fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
+# the day SPC rolls over (about 05-09z) Day 1 updates before Day 2, and Day 2 before Day 3.
+# until they catch up, the older ones still cover the previous day's periods. a current
+# Day N outlook ends N-1 days after the Day 1 outlook does
+day1_end = spc_outlooks[1].attrs.get("valid_end") if spc_outlooks[1] is not None else None
 
-    for dn in SPC_DN:
-        data = outlook[outlook["dn"] == dn]
-        if data.empty:
-            continue
+for day in [1, 2, 3]:
+    outlook = spc_outlooks[day]
 
-        ax.add_geometries(data.geometry, crs=ccrs.PlateCarree(), facecolor=SPC_COLORS[dn], edgecolor="black", 
-                          linewidth=1.0, alpha=0.35 if dn == 2 else 0.75, zorder=6)
+    if outlook is None:
+        print(f"    SKIPPING SPC DAY {day} CONVECTIVE OUTLOOK")
+        continue
 
-    issue_time = outlook.attrs.get("issue_time") or now_utc
-    valid_start = outlook.attrs.get("valid_start")
-    valid_end = outlook.attrs.get("valid_end")
+    # one outlook failing shouldn't stop the rest of the script
+    fig = None
+    try:
+        fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
 
-    if valid_start is not None and valid_end is not None:
-        valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}  •  Valid: {valid_start.strftime("%H%MZ %a %b %d").upper()} - {valid_end.strftime("%H%MZ %a %b %d, %Y").upper()}'
-    else:
-        valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}'
+        if outlook.attrs.get("no_thunder"):
+            ax.text(0.5, 0.5, "NO THUNDERSTORMS FORECAST", transform=ax.transAxes, ha="center", va="center",
+                    fontsize=20, fontweight="bold", color=TEXT_SECONDARY, zorder=30,
+                    bbox=dict(facecolor=FIGURE_BG, edgecolor=DIVIDER_COLOR, alpha=0.85, boxstyle="round,pad=0.6"))
+        else:
+            for dn in SPC_DN:
+                data = outlook[outlook["dn"] == dn]
+                if data.empty:
+                    continue
 
-    outlook_filename = build_filename(OUTPUT_DIR, "outlook", now_utc, variant="00-spc-conv-d1")
+                ax.add_geometries(data.geometry, crs=ccrs.PlateCarree(), facecolor=SPC_COLORS[dn], edgecolor="black",
+                                  linewidth=1.0, alpha=0.35 if dn == 2 else 0.75, zorder=6)
 
-    figure_builder(fig, ax,
-        title="Day 1 Convective Outlook",
-        subtitle="NOAA Storm Prediction Center",
-        valid=valid_text,
-        category_colors=[SPC_COLORS[dn] for dn in SPC_DN],
-        category_labels=SPC_LABELS,
-        category_title=None,
-        footer_left="NOAA Storm Prediction Center Convective Outlook • https://www.spc.noaa.gov/products/outlook/",
-        save_path=outlook_filename)
+        issue_time = outlook.attrs.get("issue_time")
+        valid_start = outlook.attrs.get("valid_start")
+        valid_end = outlook.attrs.get("valid_end")
 
-    plt.close(fig)
-    print("    FINISHED SPC DAY 1 CONVECTIVE OUTLOOK")
-else:
-    print("    SKIPPING SPC DAY 1 CONVECTIVE OUTLOOK")
-    
-#############################################################################################################################################################################
-#############################################################################################################################################################################
-#############################################################################################################################################################################
+        if issue_time is not None and valid_start is not None and valid_end is not None:
+            valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}  •  Valid: {valid_start.strftime("%H%MZ %a %b %d").upper()} - {valid_end.strftime("%H%MZ %a %b %d, %Y").upper()}'
+        elif issue_time is not None:
+            valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}'
+        else:
+            # an outlook with no features carries no times
+            valid_text = f'Checked: {now_utc.strftime("%H%MZ %a %b %d, %Y").upper()}'
 
+        if day > 1 and day1_end is not None and valid_end is not None and valid_end < day1_end + timedelta(days=day - 1):
+            print(f"    SPC DAY {day} CONVECTIVE OUTLOOK IS THE PREVIOUS ISSUANCE")
+            valid_text += "  •  PREVIOUS ISSUANCE, UPDATE PENDING"
 
+        outlook_filename = build_filename(OUTPUT_DIR, "outlook", now_utc, variant=f"0{day - 1}-spc-conv-d{day}")
 
-#############################################################################################################################################################################
-#############################################################################################################################################################################
-#############################################################################################################################################################################
-#################################
-# BUILD SPC DAY 2 CONVECTIVE OUTLOOK
-#################################
-outlook = get_spc_convective_outlook(day=2)
+        figure_builder(fig, ax,
+            title=f"Day {day} Convective Outlook",
+            subtitle="NOAA Storm Prediction Center",
+            valid=valid_text,
+            category_colors=[SPC_COLORS[dn] for dn in SPC_DN],
+            category_labels=SPC_LABELS,
+            category_title=None,
+            footer_left="NOAA Storm Prediction Center Convective Outlook • https://www.spc.noaa.gov/products/outlook/",
+            save_path=outlook_filename)
 
-if outlook is not None:
-    fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
-
-    for dn in SPC_DN:
-        data = outlook[outlook["dn"] == dn]
-        if data.empty:
-            continue
-
-        ax.add_geometries(data.geometry, crs=ccrs.PlateCarree(), facecolor=SPC_COLORS[dn], edgecolor="black", linewidth=1.0, alpha=0.35 if dn == 2 else 0.75, zorder=6)
-
-    issue_time = outlook.attrs.get("issue_time") or now_utc
-    valid_start = outlook.attrs.get("valid_start")
-    valid_end = outlook.attrs.get("valid_end")
-
-    if valid_start is not None and valid_end is not None:
-        valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}  •  Valid: {valid_start.strftime("%H%MZ %a %b %d").upper()} - {valid_end.strftime("%H%MZ %a %b %d, %Y").upper()}'
-    else:
-        valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}'
-
-    outlook_filename = build_filename(OUTPUT_DIR, "outlook", now_utc, variant="01-spc-conv-d2")
-
-    figure_builder(fig, ax,
-        title="Day 2 Convective Outlook",
-        subtitle="NOAA Storm Prediction Center",
-        valid=valid_text,
-        category_colors=[SPC_COLORS[dn] for dn in SPC_DN],
-        category_labels=SPC_LABELS,
-        category_title=None,
-        footer_left="NOAA Storm Prediction Center Convective Outlook • https://www.spc.noaa.gov/products/outlook/",
-        save_path=outlook_filename)
-
-    plt.close(fig)
-    print("    FINISHED SPC DAY 2 CONVECTIVE OUTLOOK")
-else:
-    print("    SKIPPING SPC DAY 2 CONVECTIVE OUTLOOK")
-#############################################################################################################################################################################
-#############################################################################################################################################################################
-#############################################################################################################################################################################
-
-
-
-#############################################################################################################################################################################
-#############################################################################################################################################################################
-#############################################################################################################################################################################
-#################################
-# BUILD SPC DAY 3 CONVECTIVE OUTLOOK
-#################################
-outlook = get_spc_convective_outlook(day=3)
-
-if outlook is not None:
-    fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
-
-    for dn in SPC_DN:
-        data = outlook[outlook["dn"] == dn]
-        if data.empty:
-            continue
-
-        ax.add_geometries(data.geometry, crs=ccrs.PlateCarree(), facecolor=SPC_COLORS[dn], edgecolor="black", linewidth=1.0, alpha=0.35 if dn == 2 else 0.75, zorder=6)
-
-    issue_time = outlook.attrs.get("issue_time") or now_utc
-    valid_start = outlook.attrs.get("valid_start")
-    valid_end = outlook.attrs.get("valid_end")
-
-    if valid_start is not None and valid_end is not None:
-        valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}  •  Valid: {valid_start.strftime("%H%MZ %a %b %d").upper()} - {valid_end.strftime("%H%MZ %a %b %d, %Y").upper()}'
-    else:
-        valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}'
-
-    outlook_filename = build_filename(OUTPUT_DIR, "outlook", now_utc, variant="02-spc-conv-d3")
-
-    figure_builder(fig, ax,
-        title="Day 3 Convective Outlook",
-        subtitle="NOAA Storm Prediction Center",
-        valid=valid_text,
-        category_colors=[SPC_COLORS[dn] for dn in SPC_DN],
-        category_labels=SPC_LABELS,
-        category_title=None,
-        footer_left="NOAA Storm Prediction Center Convective Outlook • https://www.spc.noaa.gov/products/outlook/",
-        save_path=outlook_filename)
-
-    plt.close(fig)
-    print("    FINISHED SPC DAY 3 CONVECTIVE OUTLOOK")
-else:
-    print("    SKIPPING SPC DAY 3 CONVECTIVE OUTLOOK")
+        print(f"    FINISHED SPC DAY {day} CONVECTIVE OUTLOOK")
+    except Exception as e:
+        print(f"    SPC DAY {day} CONVECTIVE OUTLOOK FAILED -- {e}")
+    finally:
+        if fig is not None:
+            plt.close(fig)
 #############################################################################################################################################################################
 #############################################################################################################################################################################
 #############################################################################################################################################################################

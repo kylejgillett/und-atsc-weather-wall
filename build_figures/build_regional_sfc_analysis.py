@@ -11,7 +11,8 @@ st = comp_time.time()
 import warnings
 warnings.filterwarnings("ignore")
 
-from matplotlib.colors import PowerNorm
+from matplotlib.colors import PowerNorm, Normalize
+import matplotlib.cm as cm
 import scipy.ndimage as ndimage
 import metpy.calc as mpcalc
 from metpy.plots import USCOUNTIES
@@ -39,7 +40,7 @@ from utils.colormaps import *
 from utils.utils import *
 from get_data.get_metars import get_metar_data
 from get_data.get_rap_data import analysis
-from get_data.get_goes_from_aws import download_goes19_visible, subset_goes_to_map
+from get_data.get_goes_from_aws import download_goes19_day_night, subset_goes_to_map
 from get_data.get_radar_mosaic import get_latest_mrms
 from get_data.get_wpc_bulletin import plot_bulletin
 from utils.add_nws_headlines import add_nws_headlines
@@ -123,8 +124,14 @@ except Exception as e:
 
 
 
-# get radar mosaic data
-radar_data, radar_lat, radar_lon, radar_time = get_latest_mrms(north+5, south-5, west-10, east+10)
+# get radar mosaic data. if MRMS is unavailable the map is still built without it (footer says NO)
+radar_data = None
+radar_time = None
+try:
+    radar_data, radar_lat, radar_lon, radar_time = get_latest_mrms(north+5, south-5, west-10, east+10)
+except Exception as e:
+    print(f"    MRMS FAILED -- {e} -- PLOTTING WITHOUT RADAR")
+    radar_data = None
 
 # placeholder so the figure still builds (footer says NO METARs) if the metar fetch fails
 metar_time = None
@@ -152,26 +159,31 @@ except:
 
 # get satellite data. if GOES is unavailable the map is still built without it (footer
 # says NO GOES), and the file is closed and deleted once the subset is in memory, even on errors
+# visible while the sun is up at the map center, infrared at night
 sat_type = "GOES-19 Band 02 Visible"
+sat_kind = "visible"
 sat_time_str = "NO"
-visible = None
+sat_image = None
 try:
-    sat_file = download_goes19_visible(utc_now[0], utc_now[4], utc_now[3])
+    sat_file, sat_kind = download_goes19_day_night(center_lat, center_lon, utc_now[0], utc_now[4], utc_now[3])
 except Exception as e:
     print(f"    GOES DOWNLOAD FAILED -- {e}")
     sat_file = None
+
+if sat_kind == "ir":
+    sat_type = "GOES-19 Band 13 Infrared"
 
 if sat_file is not None:
     xrds_sat = None
     try:
         xrds_sat = xr.open_dataset(sat_file)
         sat_valid = datetime.fromisoformat(xrds_sat.time_coverage_start.replace("Z", "+00:00"))
-        visible, sat_crs, sat_extent = subset_goes_to_map(xrds_sat, west-5, east+5, south+2, north-2, pad_km=250)
-        visible = visible.load()
+        sat_image, sat_crs, sat_extent = subset_goes_to_map(xrds_sat, west-5, east+5, south+2, north-2, pad_km=250)
+        sat_image = sat_image.load()
         sat_time_str = sat_valid.strftime("%H:%MZ")
     except Exception as e:
         print(f"    GOES SATELLITE FAILED -- {e}")
-        visible = None
+        sat_image = None
     finally:
         if xrds_sat is not None:
             xrds_sat.close()
@@ -198,8 +210,13 @@ fig.canvas.draw()
 ###################################################################
 # SATELLITE
 ###################################################################
-if visible is not None:
-    ax.imshow(visible.values, origin="upper", extent=sat_extent, transform=sat_crs, cmap="gray",
+if sat_image is not None and sat_kind == "ir":
+    # brightness temperature (K -> C)
+    ax.imshow(sat_image.values - 273.15, origin="upper", extent=sat_extent, transform=sat_crs, cmap=goes_ir_cmap,
+              norm=Normalize(vmin=-70, vmax=30), interpolation="nearest",
+              regrid_shape=1200, alpha=0.85, zorder=1)
+elif sat_image is not None:
+    ax.imshow(sat_image.values, origin="upper", extent=sat_extent, transform=sat_crs, cmap="gray",
               norm=PowerNorm(gamma=0.55, vmin=0.0, vmax=1.1), interpolation="nearest",
               regrid_shape=1200, alpha=0.85, zorder=1)
 
@@ -248,8 +265,15 @@ if raw_data is not None:
 ###################################################################
 # RADAR MOSAIC
 ###################################################################
-pm = ax.pcolormesh(radar_lon, radar_lat, radar_data,
-              vmin=-32, vmax=95, cmap=rs_expertreflect_cmap, alpha=0.8, zorder=1.3, transform=ccrs.PlateCarree(), shading='auto', rasterized=True)
+if radar_data is not None:
+    pm = ax.pcolormesh(radar_lon, radar_lat, radar_data,
+                  vmin=-32, vmax=95, cmap=rs_expertreflect_cmap, alpha=0.8, zorder=1.3, transform=ccrs.PlateCarree(), shading='auto', rasterized=True)
+    radar_time_str = f"{str(radar_time)[11:16]}z"
+else:
+    # nothing to plot, but keep the colorbar so the layout doesn't change
+    pm = cm.ScalarMappable(cmap=rs_expertreflect_cmap, norm=Normalize(vmin=-32, vmax=95))
+    pm.set_array([])
+    radar_time_str = "NO"
 
 
 ##################################################################
@@ -290,7 +314,7 @@ figure_builder(fig, ax,
     cbar_title="Reflectivity",
     cbar_units="dBz",
     cbar_ticks=np.arange(-30, 100, 5),
-    footer_left=f"{rap_footer}  •  {metar_time[11:16] + 'z' if metar_time else 'NO'} METARs, {valid_time}z WPC Fronts, {str(radar_time)[11:16]}z Reflectivity Mosaic, {sat_time_str} {sat_type}",
+    footer_left=f"{rap_footer}  •  {metar_time[11:16] + 'z' if metar_time else 'NO'} METARs, {valid_time}z WPC Fronts, {radar_time_str} Reflectivity Mosaic, {sat_time_str} {sat_type}",
     footer_right=' ',
     save_path=composite_filename)
 

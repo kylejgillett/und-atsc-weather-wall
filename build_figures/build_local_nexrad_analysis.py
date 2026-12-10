@@ -60,13 +60,20 @@ from utils.add_nws_headlines import add_nws_headlines, add_nws_outlines
 
 #dt_past = datetime(2026, 9, 3, 18, 20)
 
+# KMVX location, used for the range rings and town labels when there is no scan to read it from
+radar_lat, radar_lon = 47.52806, -97.32556
+
+# get nexrad data. if KMVX is unavailable (radar down, no recent scan, AWS problem)
+# the map is still built without the scan (header says NO RADAR DATA)
 try:
-    # get nexrad data
     radar_data, radar_scan_string = get_radar()
+    radar_lat, radar_lon = radar_data.latitude['data'][0], radar_data.longitude['data'][0]
     got_radar_data = True
-except: 
+except Exception as e:
+    print(f"    KMVX RADAR FAILED -- {e} -- PLOTTING WITHOUT RADAR")
+    radar_data = None
+    radar_scan_string = None
     got_radar_data = False
-    pass
 
 
 #################################
@@ -135,7 +142,7 @@ except:
 #################################
 ring_boxes = []
 try:
-    ring_boxes = add_range_rings(ax, radar_data.latitude['data'][0], radar_data.longitude['data'][0], ranges_km=(100, 200))
+    ring_boxes = add_range_rings(ax, radar_lat, radar_lon, ranges_km=(100, 200))
 except Exception as e:
     print(f"    RANGE RINGS FAILED: {e}")
 
@@ -172,8 +179,8 @@ try:
     # same spots every run
     station_lats, station_lons = np.loadtxt(METAR_STATIONS, delimiter=",", skiprows=1, usecols=(1, 2), unpack=True)
     # the radar marker counts as one more station, so its town is named beside it
-    station_lats = np.append(station_lats, radar_data.latitude['data'][0])
-    station_lons = np.append(station_lons, radar_data.longitude['data'][0])
+    station_lats = np.append(station_lats, radar_lat)
+    station_lons = np.append(station_lons, radar_lon)
     # fewer small MN towns, and a cap low enough that ND doesn't fill their spots
     add_town_labels(ax, avoid=(station_lons, station_lats), avoid_size=STATION_TEXT_BOX,
                     max_towns=36, state_min_pop={"MN": 2600},
@@ -184,26 +191,31 @@ except Exception as e:
 #################################
 # PLOT RADAR DATA
 #################################  
-gatefilter = pyart.filters.GateFilter(radar_data)
-gatefilter.exclude_below('reflectivity', 10)
-gatefilter.exclude_equal('reflectivity', 2)
-gatefilter.exclude_equal('reflectivity', 1)
-display = pyart.graph.RadarMapDisplay(radar_data)
-rad_display = display.plot_ppi_map(field= 'reflectivity',
-                 sweep=0,
-                 ax=ax,
-                 vmin=-32,
-                 vmax=95,
-                 title_flag = False,
-                 colorbar_flag = False,
-                 cmap=rs_expertreflect_cmap,
-                 resolution='10m',
-                 lat_lines=None, 
-                 lon_lines=None,
-                 add_grid_lines=False,
-                 #gatefilter=gatefilter
-                 zorder=5,
-                 alpha=0.9)
+if got_radar_data:
+    try:
+        gatefilter = pyart.filters.GateFilter(radar_data)
+        gatefilter.exclude_below('reflectivity', 10)
+        gatefilter.exclude_equal('reflectivity', 2)
+        gatefilter.exclude_equal('reflectivity', 1)
+        display = pyart.graph.RadarMapDisplay(radar_data)
+        rad_display = display.plot_ppi_map(field= 'reflectivity',
+                         sweep=0,
+                         ax=ax,
+                         vmin=-32,
+                         vmax=95,
+                         title_flag = False,
+                         colorbar_flag = False,
+                         cmap=rs_expertreflect_cmap,
+                         resolution='10m',
+                         lat_lines=None, 
+                         lon_lines=None,
+                         add_grid_lines=False,
+                         #gatefilter=gatefilter
+                         zorder=5,
+                         alpha=0.9)
+    except Exception as e:
+        print(f"    KMVX RADAR PLOT FAILED -- {e}")
+        got_radar_data = False
 
 
 norm = colors.Normalize(vmin=-32, vmax=95)
@@ -214,15 +226,23 @@ now_utc = datetime.now(timezone.utc)
 nexrad_filename = build_filename("staged_figures/local_nexrad_analysis/", f"local_nexrad_analysis", now_utc)
 
 
+# labels that depend on the scan. without one the time shown is the script run time
+if got_radar_data:
+    valid_label = f"VALID • {radar_scan_string}z  •  ELEVATION: 0.5°"
+    radar_footer = f"KMVX • {radar_scan_string}Z"
+else:
+    valid_label = f"NO RADAR DATA  •  {now_utc.strftime('%Y-%m-%d | %H:%M')}z"
+    radar_footer = "KMVX • NO RADAR DATA"
+
 figure_builder(fig, ax,
     title="KMVX • Mayville, ND",
     subtitle="WSR-88D Level 2 Base Reflectivity",
-    valid=f"VALID • {radar_scan_string}z  •  ELEVATION: 0.5°   •   {metar_time[11:16] + 'z' if metar_time else 'NO'} METARs",
+    valid=f"{valid_label}   •   {metar_time[11:16] + 'z' if metar_time else 'NO'} METARs",
     mappable=sm,
     cbar_title="Equivalent Reflectivity Factor",
     cbar_units="dBZ",
     cbar_ticks=np.arange(-30, 100, 5),
-    footer_left=f"KMVX • {radar_scan_string}Z",
+    footer_left=radar_footer,
     save_path=nexrad_filename)
 
 plt.close()

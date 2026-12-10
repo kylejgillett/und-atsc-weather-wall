@@ -3,8 +3,9 @@
 #  (c) KYLE J GILLETT, UNIVERSITY OF NORTH DAKOTA, 2026
 ##########################################################
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import math
 import time
 import cartopy.crs as ccrs
 import s3fs
@@ -47,8 +48,15 @@ def _delete_old_scans(folder, keep_hours=KEEP_HOURS):
         except OSError:
             pass  # another job got to it first
 
-# VISIBLE 
-def download_goes19_visible(year, day_of_year, hour, output_dir=TEMP_DIR, lookback_hours=2, sector='CONUS'):
+# the sun has to be at least this high (degrees above the horizon, at the map center)
+# for the visible band to be used. below it the maps switch to infrared
+MIN_SUN_ELEVATION = 5
+
+BAND_NAMES = {"C02": "VISIBLE", "C13": "INFRARED"}
+
+
+# any one band (C02 = visible, C13 = clean longwave infrared)
+def download_goes19_band(year, day_of_year, hour, band="C02", output_dir=TEMP_DIR, lookback_hours=2, sector='CONUS'):
 
     fs = s3fs.S3FileSystem(anon=True)
     request_time = datetime.strptime(f"{int(year):04d}{int(day_of_year):03d}{int(hour):02d}", "%Y%j%H")
@@ -68,14 +76,14 @@ def download_goes19_visible(year, day_of_year, hour, output_dir=TEMP_DIR, lookba
                 f"{search_time:%j}/"
                 f"{search_time:%H}/")
 
-        files = sorted(fs.glob(prefix + "*C02_G19*.nc"))
+        files = sorted(fs.glob(prefix + f"*{band}_G19*.nc"))
 
         if files:
             latest_file = files[-1]
             break
 
     if latest_file is None:
-        print(f"    NO GOES-19 {sector} VISIBLE DATA FOUND")
+        print(f"    NO GOES-19 {sector} {BAND_NAMES.get(band, band)} DATA FOUND")
         return None
 
     output_dir = Path(output_dir)
@@ -84,9 +92,51 @@ def download_goes19_visible(year, day_of_year, hour, output_dir=TEMP_DIR, lookba
 
     _download_whole(fs, latest_file, local_file)
 
-    print(f"    GOES-19 {sector} VISIBLE DOWNLOADED.....{local_file.name}")
+    print(f"    GOES-19 {sector} {BAND_NAMES.get(band, band)} DOWNLOADED.....{local_file.name}")
 
-    return str(local_file)  
+    return str(local_file)
+
+
+# VISIBLE
+def download_goes19_visible(year, day_of_year, hour, output_dir=TEMP_DIR, lookback_hours=2, sector='CONUS'):
+    return download_goes19_band(year, day_of_year, hour, band="C02", output_dir=output_dir,
+                                lookback_hours=lookback_hours, sector=sector)
+
+
+# sun elevation (degrees above the horizon) at a point, good to within about a degree
+def sun_elevation(lat, lon, when=None):
+
+    when = when if when is not None else datetime.now(timezone.utc)
+    day = when.timetuple().tm_yday
+    utc_hour = when.hour + when.minute / 60 + when.second / 3600
+
+    declination = math.radians(23.44) * math.sin(2 * math.pi * (284 + day) / 365)
+    b = 2 * math.pi * (day - 81) / 364
+    equation_of_time = 9.87 * math.sin(2 * b) - 7.53 * math.cos(b) - 1.5 * math.sin(b)   # minutes
+
+    solar_hour = utc_hour + lon / 15 + equation_of_time / 60
+    hour_angle = math.radians(15 * (solar_hour - 12))
+    lat = math.radians(lat)
+
+    sin_elevation = (math.sin(lat) * math.sin(declination) + math.cos(lat) * math.cos(declination) * math.cos(hour_angle))
+
+    return math.degrees(math.asin(max(-1.0, min(1.0, sin_elevation))))
+
+
+# VISIBLE BY DAY, INFRARED BY NIGHT
+# a hard switch on the sun elevation at (lat, lon), usually the map center.
+# returns (file, kind), where kind is "visible" or "ir"
+def download_goes19_day_night(lat, lon, year, day_of_year, hour, output_dir=TEMP_DIR, lookback_hours=2, sector='CONUS'):
+
+    elevation = sun_elevation(lat, lon)
+    kind = "visible" if elevation >= MIN_SUN_ELEVATION else "ir"
+    band = "C02" if kind == "visible" else "C13"
+    print(f"    SUN ELEVATION {elevation:.1f} DEG.....USING GOES-19 {BAND_NAMES[band]}")
+
+    sat_file = download_goes19_band(year, day_of_year, hour, band=band, output_dir=output_dir,
+                                    lookback_hours=lookback_hours, sector=sector)
+
+    return sat_file, kind
 
 
 

@@ -32,21 +32,37 @@ NHC_TROPICAL = "https://mapservices.weather.noaa.gov/tropical/rest/services/trop
 NHC_TROPICAL_SUMMARY = "https://mapservices.weather.noaa.gov/tropical/rest/services/tropical/NHC_tropical_weather_summary/MapServer"
 USDM_CURRENT = "https://droughtmonitor.unl.edu/data/json/usdm_current.json"
 
+# SPC categorical outlook risk values (dn): TSTM, MRGL, SLGT, ENH, MDT, HIGH
+SPC_CONVECTIVE_DN = [2, 3, 4, 5, 6, 8]
+
 
 
 #########################################################################################################
 # INTERNAL ARCGIS / TIME HELPERS
 #########################################################################################################
-def _get_arcgis_layer(service_url, layer_id, where="1=1"):
+def _get_arcgis_layer(service_url, layer_id, where="1=1", attempts=3, keep_empty=False):
+    # keep_empty: return a layer with no features as an empty table instead of None, for
+    # products where "nothing drawn" is itself the forecast (e.g. no thunderstorms)
     query_url = f"{service_url}/{layer_id}/query"
     params = {"where": where, "outFields": "*", "returnGeometry": "true", "outSR": "4326",
         "geometryPrecision": "5", "f": "geojson",}
 
-    response = SESSION.get(query_url, params=params, timeout=30)
-    response.raise_for_status()
+    # the map services time out or error now and then, so try more than once
+    for attempt in range(1, attempts + 1):
+        try:
+            response = SESSION.get(query_url, params=params, timeout=30)
+            response.raise_for_status()
+            break
+        except requests.RequestException:
+            if attempt == attempts:
+                raise
+            comp_time.sleep(5)
+
     data = geopandas.read_file(io.BytesIO(response.content))
-    if data is None or data.empty:
+    if data is None:
         return None
+    if data.empty:
+        return data if keep_empty else None
     if data.crs is None:
         data = data.set_crs("EPSG:4326")
     else:
@@ -166,8 +182,10 @@ def get_spc_convective_outlook(day=1):
 
     layer_ids = {1: 1, 2: 9, 3: 17,}
 
+    # None means the outlook could not be fetched. an outlook with no risk areas is
+    # still returned, with attrs["no_thunder"] = True
     try:
-        outlook = _get_arcgis_layer(SPC_CONVECTIVE, layer_ids[day])
+        outlook = _get_arcgis_layer(SPC_CONVECTIVE, layer_ids[day], keep_empty=True)
     except Exception as e:
         print(f'    SPC DAY {day} CONVECTIVE OUTLOOK FAILED -- {e}')
         return None
@@ -177,6 +195,17 @@ def get_spc_convective_outlook(day=1):
         return None
 
     outlook = _set_time_attrs(outlook, issue_fields=["issue", "idp_filedate", "idp_ingestdate"], start_fields=["valid"], end_fields=["expire"],)
+
+    # no thunderstorms forecast: the layer has no features, or only a placeholder
+    # feature with no risk category (dn 2 = TSTM ... 8 = HIGH) or no geometry
+    if outlook.empty or "dn" not in outlook.columns:
+        outlook.attrs["no_thunder"] = True
+    else:
+        has_risk = outlook["dn"].isin(SPC_CONVECTIVE_DN) & outlook.geometry.notna() & ~outlook.geometry.is_empty
+        outlook.attrs["no_thunder"] = not bool(has_risk.any())
+
+    if outlook.attrs["no_thunder"]:
+        print(f'    SPC DAY {day} CONVECTIVE OUTLOOK HAS NO RISK AREAS')
 
     elapsed_time = comp_time.time() - st
     print(f'    SPC DAY {day} CONVECTIVE OUTLOOK LOADED.....Time elapsed:',
