@@ -81,12 +81,20 @@ def panel_colorbar(fig, ax, mappable, label, ticks=None, extend="both"):
     return cbar
 
 
+# one line x labels: the hour on every tick, with the date added on the 00Z ticks
+def utc_tick_label(x, pos):
+    tick = mdates.num2date(x, tz=timezone.utc)
+    if tick.hour == 0:
+        return f"00Z {tick:%m/%d}"
+    return f"{tick:%H}Z"
+
+
 # two lines of text above a panel: the variable name, then how to read the colors
 def panel_subtitle(ax, name, color_key):
-    ax.text(0.0, 1.062, name, transform=ax.transAxes, ha="left", va="bottom",
-            fontsize=10.5, fontweight="bold", color=TEXT_PRIMARY)
+    ax.text(0.0, 1.072, name, transform=ax.transAxes, ha="left", va="bottom",
+            fontsize=11.5, fontweight="bold", color=TEXT_PRIMARY)
     ax.text(0.0, 1.014, color_key, transform=ax.transAxes, ha="left", va="bottom",
-            fontsize=9.5, fontweight="medium", color=TEXT_MUTED)
+            fontsize=11, fontweight="medium", color=TEXT_SECONDARY)
 
 
 
@@ -133,11 +141,11 @@ depol = np.ma.masked_where((snr < LDR_SNR_MIN) | ~np.isfinite(depol), depol)
 
 
 # build figure
-fig = plt.figure(figsize=(16, 10), dpi=135, facecolor=FIGURE_BG)  # 2160 px: full wall width
+fig = plt.figure(figsize=(15, 10), dpi=100, facecolor=FIGURE_BG)  # 1500x1000 px: same as the maps, two-across on the wall
 
 # define all axes
-ax1 = fig.add_axes([0.055, 0.500, 0.835, 0.340])
-ax2 = fig.add_axes([0.055, 0.110, 0.835, 0.340], sharex=ax1)
+ax1 = fig.add_axes([0.055, 0.490, 0.835, 0.340])
+ax2 = fig.add_axes([0.055, 0.090, 0.835, 0.340], sharex=ax1)
 
 for ax in [ax1, ax2]:
     style_axis(ax)
@@ -147,8 +155,8 @@ for ax in [ax1, ax2]:
 
 ax1.tick_params(axis="x", labelbottom=False)
 ax2.set_xlim(times[0], times[-1])
-ax2.xaxis.set_major_locator(mdates.AutoDateLocator(minticks=6, maxticks=9))
-ax2.xaxis.set_major_formatter(mdates.DateFormatter("%m-%d\n%H:%MZ"))
+ax2.xaxis.set_major_locator(mdates.HourLocator(byhour=range(0, 24, 3), tz=timezone.utc))
+ax2.xaxis.set_major_formatter(plt.FuncFormatter(utc_tick_label))
 
 
 ###########################

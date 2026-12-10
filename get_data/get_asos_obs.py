@@ -28,7 +28,7 @@ def get_asos_obs(station_id, hours=48, max_retries=4):
     # set up IEM data fetch
     url = (
         "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?"
-        f"station={station_id}&data=tmpf,dwpf,relh,sknt,gust,vsby,feel,drct,wxcodes,mslp,p01i&"
+        f"station={station_id}&data=tmpf,dwpf,relh,sknt,gust,vsby,feel,drct,wxcodes,mslp,alti,p01i,skyc1,skyc2,skyc3,skyc4&"
         f"tz=Etc/UTC&format=csv&latlon=no&"
         f"year1={start.year}&month1={start.month}&day1={start.day}&hour1={start.hour}&"
         f"year2={end.year}&month2={end.month}&day2={end.day}&hour2={end.hour}"
@@ -64,12 +64,16 @@ def get_asos_obs(station_id, hours=48, max_retries=4):
 
     # clean up df, remove missings, set strings to numerics, drop nan rows, sort by time
     df = df.replace("M", np.nan)
-    numeric_cols = ['tmpf', 'dwpf', 'relh', 'sknt', 'gust', 'vsby', 'feel', 'drct', 'mslp', 'p01i']
+    numeric_cols = ['tmpf', 'dwpf', 'relh', 'sknt', 'gust', 'vsby', 'feel', 'drct', 'mslp', 'alti', 'p01i']
     df[numeric_cols] = df[numeric_cols].apply(pd.to_numeric, errors='coerce')
     df = df.dropna(subset=['tmpf'])
     df["valid"] = pd.to_datetime(df["valid"], errors="coerce", utc=True)
     df = df.dropna(subset=["valid"])
     df = df.sort_values('valid')
+
+    # sky cover as a fraction (0 clear to 1 overcast) from the cloudiest reported layer
+    sky_fraction = {"CLR": 0.0, "SKC": 0.0, "FEW": 0.19, "SCT": 0.44, "BKN": 0.75, "OVC": 1.0, "VV": 1.0}
+    df["sky_cover"] = df[["skyc1", "skyc2", "skyc3", "skyc4"]].apply(lambda col: col.map(sky_fraction)).max(axis=1)
 
     # compute u and v components for vector plot, set a normalized length 
     df['u'], df['v'] = mpcalc.wind_components(df['sknt'].values*units.kts, df['drct'].values*units.degrees)
