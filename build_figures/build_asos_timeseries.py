@@ -271,6 +271,10 @@ for id_num, station_id in enumerate(stations):
             else:
                 idx, color, marker, offset, va = day_obs["tmpf"].idxmin(), LOW_COLOR, "v", (0, -8), "top"
 
+            # on the day's first or last ob the temperature is just still rising or falling across midnight
+            if idx in (day_obs.index[0], day_obs.index[-1]):
+                continue
+
             x = df.loc[idx, "valid"]
             y = df.loc[idx, "tmpf"]
             ax1.scatter(x, y, marker=marker, s=50, color=color, edgecolors=PANEL_BG, linewidths=0.9, zorder=7)

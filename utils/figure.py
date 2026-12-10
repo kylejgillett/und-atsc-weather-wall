@@ -138,3 +138,53 @@ def figure_builder(
         fig.savefig(save_path, dpi=fig.dpi, facecolor=FIGURE_BG, pad_inches=0)
 
     return cbar
+
+
+
+# same frame as figure_builder, laid out for the wide 21.6 x 8.4 in (2160x840 px) timeseries figures
+def wide_figure_builder(
+    fig,
+    ax,
+    *,
+    title,
+    subtitle,
+    valid=None,
+    footer_left=None,
+    footer_right="UND Atmospheric Sciences • Weather Wall",
+    logo_path="utils/images/und-logo.png",
+    save_path=None):
+
+    # outer frame
+    border = Rectangle((0.002, 0.003), 0.996, 0.994, transform=fig.transFigure,
+        fill=False, edgecolor=UND_GREEN, linewidth=6, zorder=10000, clip_on=False)
+    fig.add_artist(border)
+
+
+    # header text
+    fig.text(0.011, 0.976, title, ha="left", va="top", fontsize=24, fontweight="bold", color=TEXT_PRIMARY)
+    fig.text(0.011, 0.933, subtitle, ha="left", va="top", fontsize=15, fontweight="medium", color=TEXT_SECONDARY)
+    fig.text(0.011, 0.900, valid, ha="left", va="top", fontsize=11, fontweight="bold", color=TEXT_VALID)
+    fig.add_artist(plt.Line2D([0.011, 0.081], [0.874, 0.874],
+            transform=fig.transFigure, color=UND_GREEN, linewidth=3, solid_capstyle="round"))
+
+    # und logo and text
+    logo_path = Path(logo_path)
+    LOGO_RECT = [0.8875, 0.895, 0.066, 0.083]
+    logo_ax = fig.add_axes(LOGO_RECT, facecolor="none", zorder=100)
+    logo_ax.imshow(plt.imread(logo_path))
+    logo_ax.axis("off")
+    fig.text(0.877, 0.876, 'ATMOSPHERIC SCIENCES', ha='left', weight='bold', fontsize=10, color='white')
+
+
+    # footer text and bar
+    fig.add_artist(plt.Line2D([0.011, 0.931], [0.055, 0.055],
+             transform=fig.transFigure, color=DIVIDER_COLOR, linewidth=0.8))
+    fig.add_artist(plt.Line2D([0.011, 0.039], [0.055, 0.055],
+            transform=fig.transFigure, color=UND_GREEN, linewidth=1.5))
+    fig.text(0.011, 0.036, footer_left, ha="left", va="center", fontsize=12, color=TEXT_MUTED)
+    fig.text(0.931, 0.036, footer_right, ha="right", va="center", fontsize=12, color=TEXT_MUTED)
+
+
+    # save settings
+    if save_path is not None:
+        fig.savefig(save_path, dpi=fig.dpi, facecolor=FIGURE_BG, pad_inches=0)
