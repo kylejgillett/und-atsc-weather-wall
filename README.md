@@ -13,15 +13,15 @@ Direct questions to Kyle Gillett (kyle.gillett@und.edu)
 <br>
 
 ### Figure Update Schedule
-| Time | Schedule | Scripts |
-|---|---|---|
-| `:00` | Every 15 minutes | NEXRAD Analysis, Regional RAP-surface analysis |
-| `:04` | 03, 09, 15, 21 UTC | GFS Forecast |
-| `:15` | Every 15 minutes | NEXRAD Analysis, Regional RAP-surface analysis |
-| `:30` | Every 15 minutes |NEXRAD Analysis, Regional RAP-surface analysis|
-| `:34` | Every hour | CONUS RAP analysis, HRRR forecasts, NOAA Outlooks |
-| `:45` | Every 15 minutes | NEXRAD Analysis, Regional RAP-surface analysis |
-| `:50` | Every hour | Regional ASOS, BUFKIT analysis soundings, Regional Observed Soundings |
+| Time | Schedule | Job | Scripts |
+|---|---|---|---|
+| `:00` | Every 15 minutes | `ww-quarter-hourly-analysis` | NEXRAD Analysis, Regional RAP-surface analysis, Ceilometer |
+| `:04` | 03, 09, 15, 21 UTC | `ww-6-hourly-forecast` | GFS Forecast, GFK Forecast Meteogram |
+| `:15` | Every 15 minutes | `ww-quarter-hourly-analysis` | NEXRAD Analysis, Regional RAP-surface analysis, Ceilometer |
+| `:30` | Every 15 minutes | `ww-quarter-hourly-analysis` | NEXRAD Analysis, Regional RAP-surface analysis, Ceilometer |
+| `:34` | Every hour | `ww-hourly-forecast` | HRRR forecasts, NOAA Outlooks |
+| `:45` | Every 15 minutes | `ww-quarter-hourly-analysis` | NEXRAD Analysis, Regional RAP-surface analysis, Ceilometer |
+| `:50` | Every hour | `ww-hourly-analysis` | Regional ASOS, BUFKIT analysis soundings, Regional Observed Soundings, CONUS RAP analysis |
 
 <br>
 <br>
@@ -55,10 +55,11 @@ Number of figures ("frames") each builder produces per run, and per day at the s
 | Regional ASOS timeseries (`build_asos_timeseries.py`) | 5 | 24 | 120 |
 | Local NEXRAD analysis (`build_local_nexrad_analysis.py`) | 1 | 96 | 96 |
 | Regional RAP surface analysis (`build_regional_sfc_analysis.py`) | 1 | 96 | 96 |
+| Ceilometer timeseries (`build_ceilometer_timeseries.py`) | 1 | 96 | 96 |
 | BUFKIT soundings (`build_bufkit_soundings.py`) | 2 | 24 | 48 |
 | Observed soundings (`build_obs_soundings.py`) | up to 6 | 24 | up to 144 |
 | GFK 7-day meteogram (`build_gfk_forecast_meteogram.py`) | 1 | 4 | 4 |
-| **Total** | | | **up to 2,324** |
+| **Total** | | | **up to 2,420** |
 
 **GFS forecast:** 8 map types x 20 forecast hours = 160 frames per run. Forecast hours are F006-F072 every 6 hours (12 frames per type) and F084-F168 every 12 hours (8 frames per type).
 

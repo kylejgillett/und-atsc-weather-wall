@@ -1,10 +1,10 @@
 [Unit]
-Description=Run Weather Wall Hourly Forecast Products
+Description=Run Weather Wall Hourly Forecast hourly
 
 [Timer]
 OnCalendar=*-*-* *:34:00 UTC
 AccuracySec=1s
-Unit=ww-hourly-forecast-bundle.service
+Unit=ww-hourly-forecast.service
 
 [Install]
 WantedBy=timers.target

@@ -59,19 +59,19 @@ FIRST_JOB="$(basename "$1")"
 case "$FIRST_JOB" in
 
     upload_local_nexrad_analysis.sh)
-        HC_URL="${HC_LOCAL_REGIONAL:-}"
+        HC_URL="${HC_QUARTER_HOURLY_ANALYSIS:-}"
         ;;
 
     upload_gfs_forecasts.sh)
-        HC_URL="${HC_GFS:-}"
+        HC_URL="${HC_6_HOURLY_FORECAST:-}"
         ;;
 
-    upload_conus_rap_analysis.sh)
-        HC_URL="${HC_HOURLY_FORECASTS:-}"
+    upload_hrrr_forecasts.sh)
+        HC_URL="${HC_HOURLY_FORECAST:-}"
         ;;
 
     upload_asos.sh)
-        HC_URL="${HC_ASOS_BUFKIT:-}"
+        HC_URL="${HC_HOURLY_ANALYSIS:-}"
         ;;
 
 esac
