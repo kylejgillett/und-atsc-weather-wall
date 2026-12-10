@@ -225,10 +225,12 @@ def get_spc_fire_outlook(day=1):
 
     layer_ids = {1: [1, 2], 2: [4, 5],}
 
+    # None means the outlook could not be fetched. an outlook with no risk areas is
+    # still returned, with attrs["no_areas"] = True
     parts = []
     for layer_id, risk_type in zip(layer_ids[day], ["wind_rh", "dry_thunder"]):
         try:
-            data = _get_arcgis_layer(SPC_FIRE, layer_id)
+            data = _get_arcgis_layer(SPC_FIRE, layer_id, keep_empty=True)
         except Exception as e:
             print(f'    SPC DAY {day} FIRE LAYER {layer_id} FAILED -- {e}')
             data = None
@@ -258,6 +260,17 @@ def get_spc_fire_outlook(day=1):
         end_fields=["expire"],
     )
 
+    # no fire weather areas: no features, or only placeholder features
+    # with no risk category (dn 5 = elevated / isolated, 8 = critical / scattered, 10 = extreme) or no geometry
+    if outlook.empty or "dn" not in outlook.columns:
+        outlook.attrs["no_areas"] = True
+    else:
+        has_risk = outlook["dn"].isin([5, 8, 10]) & outlook.geometry.notna() & ~outlook.geometry.is_empty
+        outlook.attrs["no_areas"] = not bool(has_risk.any())
+
+    if outlook.attrs["no_areas"]:
+        print(f'    SPC DAY {day} FIRE WEATHER OUTLOOK HAS NO RISK AREAS')
+
     elapsed_time = comp_time.time() - st
     print(f'    SPC DAY {day} FIRE WEATHER OUTLOOK LOADED.....Time elapsed:',
           comp_time.strftime("%H:%M:%S", comp_time.gmtime(elapsed_time)))
@@ -274,8 +287,10 @@ def get_wpc_excessive_rainfall_outlook(day=1):
 
     print(f'    ACCESSING WPC DAY {day} EXCESSIVE RAINFALL OUTLOOK')
 
+    # None means the outlook could not be fetched. an outlook with no risk areas is
+    # still returned, with attrs["no_areas"] = True
     try:
-        outlook = _get_arcgis_layer(WPC_ERO, day - 1)
+        outlook = _get_arcgis_layer(WPC_ERO, day - 1, keep_empty=True)
     except Exception as e:
         print(f'    WPC DAY {day} EXCESSIVE RAINFALL OUTLOOK FAILED -- {e}')
         return None
@@ -293,6 +308,11 @@ def get_wpc_excessive_rainfall_outlook(day=1):
         issue_fields=["issue_time", "idp_filedate", "idp_ingestdate"],
         start_fields=["start_time"],
         end_fields=["end_time"])
+
+    # no excessive rainfall forecast: the layer has no features
+    outlook.attrs["no_areas"] = bool(outlook.empty or "dn" not in outlook.columns)
+    if outlook.attrs["no_areas"]:
+        print(f'    WPC DAY {day} EXCESSIVE RAINFALL OUTLOOK HAS NO RISK AREAS')
 
     elapsed_time = comp_time.time() - st
     print(f'    WPC DAY {day} EXCESSIVE RAINFALL OUTLOOK LOADED.....Time elapsed:',
@@ -402,7 +422,7 @@ def get_wpc_winter_storm_outlook(day=1, hazard="snow"):
         hazard_name = "freezing_rain"
 
     try:
-        outlook = _get_arcgis_layer(WPC_WSO, layer_id)
+        outlook = _get_arcgis_layer(WPC_WSO, layer_id, keep_empty=True)
     except Exception as e:
         print(f'    WPC DAY {day} WINTER STORM OUTLOOK FAILED -- {e}')
         return None
@@ -423,6 +443,15 @@ def get_wpc_winter_storm_outlook(day=1, hazard="snow"):
         start_fields=["valid_time"],
         end_fields=[],
     )
+
+    # no areas at 10% or more: no features, or only the "<10%" placeholder feature
+    if outlook.empty or "outlook" not in outlook.columns:
+        outlook.attrs["no_areas"] = True
+    else:
+        outlook.attrs["no_areas"] = not bool(outlook["outlook"].astype(str).str.match(r"(10|30|50|80)%").any())
+
+    if outlook.attrs["no_areas"]:
+        print(f'    WPC DAY {day} WINTER STORM OUTLOOK ({hazard_name.upper()}) HAS NO AREAS AT 10% OR MORE')
 
     elapsed_time = comp_time.time() - st
     print(f'    WPC DAY {day} WINTER STORM OUTLOOK LOADED.....Time elapsed:',

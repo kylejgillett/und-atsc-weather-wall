@@ -106,6 +106,16 @@ FLASH_DROUGHT_LABELS = ["INIT.\nOF\nRAPID\nDRYING", "EXTND\nRAPID\nDRYING", "DVL
 #############################################################################################################################################################################
 #############################################################################################################################################################################
 #################################
+# NOTE FOR OUTLOOKS WITH NO RISK AREAS
+#################################
+# a box in the middle of the map, so an outlook with nothing drawn reads as the forecast, not a failure
+def add_no_areas_note(ax, text):
+    ax.text(0.5, 0.5, text, transform=ax.transAxes, ha="center", va="center",
+            fontsize=20, fontweight="bold", color=TEXT_SECONDARY, zorder=30,
+            bbox=dict(facecolor=FIGURE_BG, edgecolor=DIVIDER_COLOR, alpha=0.85, boxstyle="round,pad=0.6"))
+
+
+#################################
 # BUILD SPC DAY 1-3 CONVECTIVE OUTLOOKS
 #################################
 # fetch all three first, so each can be checked against Day 1
@@ -129,9 +139,7 @@ for day in [1, 2, 3]:
         fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
 
         if outlook.attrs.get("no_thunder"):
-            ax.text(0.5, 0.5, "NO THUNDERSTORMS FORECAST", transform=ax.transAxes, ha="center", va="center",
-                    fontsize=20, fontweight="bold", color=TEXT_SECONDARY, zorder=30,
-                    bbox=dict(facecolor=FIGURE_BG, edgecolor=DIVIDER_COLOR, alpha=0.85, boxstyle="round,pad=0.6"))
+            add_no_areas_note(ax, "NO THUNDERSTORMS FORECAST")
         else:
             for dn in SPC_DN:
                 data = outlook[outlook["dn"] == dn]
@@ -192,7 +200,10 @@ outlook = get_spc_fire_outlook(day=1)
 if outlook is not None:
     fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
 
-    for risk_type, dn in [("wind_rh", 5), ("wind_rh", 8), ("wind_rh", 10), ("dry_thunder", 5), ("dry_thunder", 8)]:
+    if outlook.attrs.get("no_areas"):
+        add_no_areas_note(ax, "NO FIRE WEATHER AREAS FORECAST")
+
+    for risk_type, dn in ([] if outlook.attrs.get("no_areas") else [("wind_rh", 5), ("wind_rh", 8), ("wind_rh", 10), ("dry_thunder", 5), ("dry_thunder", 8)]):
         data = outlook[(outlook["risk_type"] == risk_type) & (outlook["dn"] == dn)]
         if data.empty:
             continue
@@ -242,7 +253,10 @@ outlook = get_spc_fire_outlook(day=2)
 if outlook is not None:
     fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
 
-    for risk_type, dn in [("wind_rh", 5), ("wind_rh", 8), ("wind_rh", 10), ("dry_thunder", 5), ("dry_thunder", 8)]:
+    if outlook.attrs.get("no_areas"):
+        add_no_areas_note(ax, "NO FIRE WEATHER AREAS FORECAST")
+
+    for risk_type, dn in ([] if outlook.attrs.get("no_areas") else [("wind_rh", 5), ("wind_rh", 8), ("wind_rh", 10), ("dry_thunder", 5), ("dry_thunder", 8)]):
         data = outlook[(outlook["risk_type"] == risk_type) & (outlook["dn"] == dn)]
         if data.empty:
             continue
@@ -292,7 +306,10 @@ outlook = get_wpc_excessive_rainfall_outlook(day=1)
 if outlook is not None:
     fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
 
-    for dn in ERO_DN:
+    if outlook.attrs.get("no_areas"):
+        add_no_areas_note(ax, "NO EXCESSIVE RAINFALL FORECAST")
+
+    for dn in ([] if outlook.attrs.get("no_areas") else ERO_DN):
         data = outlook[outlook["dn"] == dn]
         if data.empty:
             continue
@@ -305,8 +322,11 @@ if outlook is not None:
 
     if valid_start is not None and valid_end is not None:
         valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}  •  Valid: {valid_start.strftime("%H%MZ %a %b %d").upper()} - {valid_end.strftime("%H%MZ %a %b %d, %Y").upper()}'
-    else:
+    elif outlook.attrs.get("issue_time") is not None:
         valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}'
+    else:
+        # an outlook with no features carries no times
+        valid_text = f'Checked: {now_utc.strftime("%H%MZ %a %b %d, %Y").upper()}'
 
     outlook_filename = build_filename(OUTPUT_DIR, "outlook", now_utc, variant="05-wpc-ero-d1")
 
@@ -341,7 +361,10 @@ outlook = get_wpc_excessive_rainfall_outlook(day=2)
 if outlook is not None:
     fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
 
-    for dn in ERO_DN:
+    if outlook.attrs.get("no_areas"):
+        add_no_areas_note(ax, "NO EXCESSIVE RAINFALL FORECAST")
+
+    for dn in ([] if outlook.attrs.get("no_areas") else ERO_DN):
         data = outlook[outlook["dn"] == dn]
         if data.empty:
             continue
@@ -354,8 +377,11 @@ if outlook is not None:
 
     if valid_start is not None and valid_end is not None:
         valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}  •  Valid: {valid_start.strftime("%H%MZ %a %b %d").upper()} - {valid_end.strftime("%H%MZ %a %b %d, %Y").upper()}'
-    else:
+    elif outlook.attrs.get("issue_time") is not None:
         valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}'
+    else:
+        # an outlook with no features carries no times
+        valid_text = f'Checked: {now_utc.strftime("%H%MZ %a %b %d, %Y").upper()}'
 
     outlook_filename = build_filename(OUTPUT_DIR, "outlook", now_utc, variant="06-wpc-ero-d2")
 
@@ -393,7 +419,10 @@ outlook = get_wpc_excessive_rainfall_outlook(day=3)
 if outlook is not None:
     fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
 
-    for dn in ERO_DN:
+    if outlook.attrs.get("no_areas"):
+        add_no_areas_note(ax, "NO EXCESSIVE RAINFALL FORECAST")
+
+    for dn in ([] if outlook.attrs.get("no_areas") else ERO_DN):
         data = outlook[outlook["dn"] == dn]
         if data.empty:
             continue
@@ -407,8 +436,11 @@ if outlook is not None:
 
     if valid_start is not None and valid_end is not None:
         valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}  •  Valid: {valid_start.strftime("%H%MZ %a %b %d").upper()} - {valid_end.strftime("%H%MZ %a %b %d, %Y").upper()}'
-    else:
+    elif outlook.attrs.get("issue_time") is not None:
         valid_text = f'Issued: {issue_time.strftime("%H%MZ %a %b %d, %Y").upper()}'
+    else:
+        # an outlook with no features carries no times
+        valid_text = f'Checked: {now_utc.strftime("%H%MZ %a %b %d, %Y").upper()}'
 
     outlook_filename = build_filename(OUTPUT_DIR, "outlook", now_utc, variant="07-wpc-ero-d3")
 
@@ -777,7 +809,10 @@ outlook = get_wpc_winter_storm_outlook(day=1, hazard="snow")
 if outlook is not None:
     fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
 
-    for threshold in ["10%", "30%", "50%", "80%"]:
+    if outlook.attrs.get("no_areas"):
+        add_no_areas_note(ax, "NO AREAS AT 10% OR MORE")
+
+    for threshold in ([] if outlook.attrs.get("no_areas") else ["10%", "30%", "50%", "80%"]):
         data = outlook[outlook["outlook"].astype(str).str.startswith(threshold)]
         if data.empty:
             continue
@@ -831,7 +866,10 @@ outlook = get_wpc_winter_storm_outlook(day=2, hazard="snow")
 if outlook is not None:
     fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
 
-    for threshold in ["10%", "30%", "50%", "80%"]:
+    if outlook.attrs.get("no_areas"):
+        add_no_areas_note(ax, "NO AREAS AT 10% OR MORE")
+
+    for threshold in ([] if outlook.attrs.get("no_areas") else ["10%", "30%", "50%", "80%"]):
         data = outlook[outlook["outlook"].astype(str).str.startswith(threshold)]
         if data.empty:
             continue
@@ -885,7 +923,10 @@ outlook = get_wpc_winter_storm_outlook(day=3, hazard="snow")
 if outlook is not None:
     fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
 
-    for threshold in ["10%", "30%", "50%", "80%"]:
+    if outlook.attrs.get("no_areas"):
+        add_no_areas_note(ax, "NO AREAS AT 10% OR MORE")
+
+    for threshold in ([] if outlook.attrs.get("no_areas") else ["10%", "30%", "50%", "80%"]):
         data = outlook[outlook["outlook"].astype(str).str.startswith(threshold)]
         if data.empty:
             continue
@@ -939,7 +980,10 @@ outlook = get_wpc_winter_storm_outlook(day=1, hazard="freezing_rain")
 if outlook is not None:
     fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
 
-    for threshold in ["10%", "30%", "50%", "80%"]:
+    if outlook.attrs.get("no_areas"):
+        add_no_areas_note(ax, "NO AREAS AT 10% OR MORE")
+
+    for threshold in ([] if outlook.attrs.get("no_areas") else ["10%", "30%", "50%", "80%"]):
         data = outlook[outlook["outlook"].astype(str).str.startswith(threshold)]
         if data.empty:
             continue
@@ -993,7 +1037,10 @@ outlook = get_wpc_winter_storm_outlook(day=2, hazard="freezing_rain")
 if outlook is not None:
     fig, ax = map_builder(extent=CONUS_EXTENT, terrain=True, counties=True, county_alpha=0.9)
 
-    for threshold in ["10%", "30%", "50%", "80%"]:
+    if outlook.attrs.get("no_areas"):
+        add_no_areas_note(ax, "NO AREAS AT 10% OR MORE")
+
+    for threshold in ([] if outlook.attrs.get("no_areas") else ["10%", "30%", "50%", "80%"]):
         data = outlook[outlook["outlook"].astype(str).str.startswith(threshold)]
         if data.empty:
             continue
