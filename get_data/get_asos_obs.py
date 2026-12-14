@@ -56,7 +56,7 @@ def get_asos_obs(station_id, hours=48, max_retries=4):
             # 5 sec, 10 sec, 15 sec...
             wait_time = 5 * attempt
 
-            print("    RETRYING {station_id} IN {wait_time} SECONDS...")
+            print(f"    RETRYING {station_id} IN {wait_time} SECONDS...")
 
             time.sleep(wait_time)
 

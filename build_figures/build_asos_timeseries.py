@@ -14,6 +14,7 @@ warnings.filterwarnings("ignore")
 import sys
 import os
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -35,22 +36,27 @@ if project_root not in sys.path:
 # import modules from sub dirs
 from utils.utils import *
 from utils.figure import wide_figure_builder
+from utils.sunset import sun_times
 from get_data.get_asos_obs import get_asos_obs
 from get_data.get_climate_stats import get_climate_stats
+from get_data.get_nws_icon import get_nws_icon
 from utils.style import *
 
 
 # this figure follows the look of the GFK NWS forecast meteogram (build_gfk_forecast_meteogram.py):
-# 06Z to 06Z day bands, a strip of shaded rows
-# the legends in a column to the right of the axes and a card of climate stats on the far right
+# 06Z to 06Z day bands, the line plots stacked above a strip of shaded rows, the legends in a column
+# to the right of the axes, and on the far right a card of the latest ob above a card of climate stats
 TEXT_OUTLINE = [withStroke(linewidth=2.2, foreground=PANEL_BG)]
 # each day on the figure runs 06Z to 06Z (midnight to midnight CST)
 DAY_START = pd.Timedelta(hours=6)
 
-# axes span (figure fraction); legends sit in the column to the right, then the climate card
+# axes span (figure fraction); legends sit in the column to the right, then the latest ob and climate cards
 AX_LEFT = 0.040
-AX_WIDTH = 0.700
-CARD_RECT = [0.845, 0.107, 0.140, 0.735]
+AX_WIDTH = 0.620
+OBS_RECT = [0.765, 0.482, 0.220, 0.360]
+CLIMATE_RECT = [0.765, 0.078, 0.220, 0.388]
+# every station on the wall is on Central time
+LOCAL_TZ = ZoneInfo("America/Chicago")
 
 INHG_TO_MB = 33.8639
 
@@ -74,14 +80,34 @@ PRECIP_TYPE_LABELS = {
 
 
 
-# text on the climate card: values by default, right aligned in their column
-def card_text(card, x, y, text, size=17, color=TEXT_PRIMARY, weight="bold", ha="right"):
+# an empty card (figure fraction rect) to write text on, in 0 to 1 coordinates
+def add_card(fig, rect):
+    card = fig.add_axes(rect, facecolor=PANEL_BG)
+    card.set(xlim=(0, 1), ylim=(0, 1), xticks=[], yticks=[])
+    for spine in card.spines.values():
+        spine.set_color(SPINE_COLOR)
+    return card
+
+
+# text on a card: a value by default, right aligned in its column
+def card_text(card, x, y, text, size=13.5, color=TEXT_PRIMARY, weight="bold", ha="right"):
     card.text(x, y, text, ha=ha, va="center", fontsize=size, fontweight=weight, color=color)
 
 
-# format a climate card value, "--" when missing
+# the label of a card row, left aligned
+def card_label(card, x, y, text):
+    card_text(card, x, y, text, size=11.5, color=TEXT_SECONDARY, weight="medium", ha="left")
+
+
+# format a card value, "--" when missing
 def card_value(value, fmt=".0f", unit="°"):
-    return "--" if pd.isna(value) else format(value, fmt) + unit
+    if pd.isna(value):
+        return "--"
+    text = format(value, fmt)
+    # a value that rounds to zero from below would print as "-0"
+    if float(text) == 0:
+        text = format(0.0, fmt)
+    return text + unit
 
 
 def style_axis(ax, grid=True):
@@ -119,12 +145,46 @@ def utc_tick_label(x, pos):
     return f"{tick:%H}Z"
 
 
-def fmt_value(value, fmt=".0f"):
-    if value is None or pd.isna(value):
-        return "--"
-    if isinstance(value, (int, float, np.number)):
-        return format(value, fmt)
-    return str(value)
+# NWS conditions icon code (api.weather.gov/icons) for an ob: its weather first, otherwise its sky cover
+# (None when the ob has neither)
+def nws_icon_code(ob):
+
+    wx = ob["wxcodes"] if isinstance(ob["wxcodes"], str) else ""
+    blowing_snow = "BLSN" in wx
+    wx = wx.replace("BLSN", "").replace("DRSN", "")
+
+    freezing = "FZRA" in wx or "FZDZ" in wx
+    liquid = not freezing and ("RA" in wx or "DZ" in wx)
+    snow = "SN" in wx or "SG" in wx
+    sleet = "PL" in wx
+
+    if "FC" in wx:
+        return "tornado"
+    if "TS" in wx:
+        return "tsra"
+    if freezing:
+        return "snow_fzra" if snow else "fzra"
+    if sleet:
+        return "snow_sleet" if snow else "rain_sleet" if liquid else "sleet"
+    if liquid:
+        return "rain_snow" if snow else "rain_showers" if "SH" in wx else "rain"
+    if snow or blowing_snow:
+        return "blizzard" if blowing_snow and ob["vsby"] <= 0.25 else "snow"
+    if "FG" in wx or "BR" in wx:
+        return "fog"
+    if "FU" in wx:
+        return "smoke"
+    if "HZ" in wx:
+        return "haze"
+    if "DU" in wx or "SA" in wx or "DS" in wx or "SS" in wx:
+        return "dust"
+
+    sky = {0.0: "skc", 0.19: "few", 0.44: "sct", 0.75: "bkn", 1.0: "ovc"}.get(ob["sky_cover"])
+    if sky is None:
+        return None
+    # the windy version of the sky icons at 20 kt sustained or gusts to 30 kt
+    windy = ob["sknt"] >= 20 or ob["gust"] >= 30
+    return f"wind_{sky}" if windy else sky
 
 
 # index of the ob closest to each `interval` mark (used to space out the wind arrows)
@@ -164,8 +224,8 @@ def precip_type(wxcodes):
 
 
 
-# define stations to get data for and set some metadata
-# the last entry is the station's climate site (Walhalla has none, so it uses Cavalier 7NW)
+# define stations to get data for and set some metadata: type, name, lat / lon, elevation and
+# the station's climate site (Walhalla has none, so it uses Cavalier 7NW)
 stations = {
     "GFK": ["ASOS", "Grand Forks International Airport, ND", "47.94, -97.18", "843 ft", "KGFK"],
     "FAR": ["ASOS", "Hector International Airport, ND", "46.92, -96.81", "899 ft", "KFAR"],
@@ -184,6 +244,9 @@ built_stations = []
 failed_stations = []
 
 for id_num, station_id in enumerate(stations):
+
+    station_type, station_name, latlon, elevation, climate_id = stations[station_id]
+    lat, lon = [float(value) for value in latlon.split(",")]
 
     if id_num > 0:
         comp_time.sleep(5)
@@ -218,11 +281,11 @@ for id_num, station_id in enumerate(stations):
     # build figure
     fig = plt.figure(figsize=(21.6, 8.4), dpi=100, facecolor=FIGURE_BG)  # 2160x840 px: a full width row on the wall
 
-    # define all axes: temperature, a sky / weather / visibility / precip strip, wind, and pressure
-    ax1 = fig.add_axes([AX_LEFT, 0.580, AX_WIDTH, 0.262])
-    ax2 = fig.add_axes([AX_LEFT, 0.422, AX_WIDTH, 0.142], sharex=ax1)
-    ax3 = fig.add_axes([AX_LEFT, 0.255, AX_WIDTH, 0.151], sharex=ax1)
-    ax4 = fig.add_axes([AX_LEFT, 0.107, AX_WIDTH, 0.132], sharex=ax1)
+    # define all axes: temperature, wind and pressure, then a sky / weather / visibility / precip strip along the bottom
+    ax1 = fig.add_axes([AX_LEFT, 0.580, AX_WIDTH, 0.262])               # temperature
+    ax3 = fig.add_axes([AX_LEFT, 0.413, AX_WIDTH, 0.151], sharex=ax1)   # wind
+    ax4 = fig.add_axes([AX_LEFT, 0.265, AX_WIDTH, 0.132], sharex=ax1)   # pressure
+    ax2 = fig.add_axes([AX_LEFT, 0.107, AX_WIDTH, 0.142], sharex=ax1)   # strip
 
 
     # apply base settings to all axes
@@ -230,12 +293,12 @@ for id_num, station_id in enumerate(stations):
         style_axis(ax)
     ax2.grid(False)
 
-    ax1.tick_params(axis="x", labelbottom=False)
-    ax2.tick_params(axis="x", bottom=False, labelbottom=False)
-    ax3.tick_params(axis="x", labelbottom=False)
-    ax4.xaxis.set_major_locator(mdates.HourLocator(byhour=[0, 6, 12, 18], tz=timezone.utc))
-    ax4.xaxis.set_major_formatter(FuncFormatter(utc_tick_label))
-    ax4.set_xlim(start, end)
+    # the time labels go on the strip, the bottom axis
+    for ax in [ax1, ax3, ax4]:
+        ax.tick_params(axis="x", labelbottom=False)
+    ax2.xaxis.set_major_locator(mdates.HourLocator(byhour=[0, 6, 12, 18], tz=timezone.utc))
+    ax2.xaxis.set_major_formatter(FuncFormatter(utc_tick_label))
+    ax2.set_xlim(start, end)
 
 
     # alternate shading for each 06Z to 06Z day
@@ -295,6 +358,59 @@ for id_num, station_id in enumerate(stations):
     ]
     side_legend(ax1, temp_handles)
 
+
+    ###########################
+    # WIND AXIS
+    ###########################
+    ax3.plot(times, df["sknt"], color=WIND_COLOR, linewidth=2.6, zorder=4)
+    ax3.scatter(times, df["gust"], s=42, color=GUST_COLOR, edgecolors=PANEL_BG, linewidths=0.7, zorder=5)
+
+    # headroom above the data for the row of direction arrows
+    wind_max = max(20, np.nanmax([df["sknt"].max(), df["gust"].max()])) * 1.55
+    ax3.set_ylim(0, wind_max)
+    ax3.yaxis.set_major_locator(plt.MaxNLocator(4, integer=True))
+    ax3.set_ylabel("Wind kt", color=TEXT_PRIMARY, fontsize=10, fontweight="bold", labelpad=4)
+
+    # fixed-length arrows every 6 hr pointing the way the wind blows toward
+    wind_idx = get_annotation_indices(df, interval="6h")
+    ax3.quiver(times.iloc[wind_idx], np.full(len(wind_idx), wind_max * 0.86), df["u_norm"].iloc[wind_idx], df["v_norm"].iloc[wind_idx],
+               pivot="middle", scale=1 / 0.32, scale_units="inches", width=0.0017, headwidth=4.5, headlength=4.5, headaxislength=4,
+               color=TEXT_PRIMARY, zorder=6, path_effects=[withStroke(linewidth=1.6, foreground=PANEL_BG)])
+
+    # peak gust of each day, labeled beside its marker (to the left of it at the right edge of the axis)
+    for _, day_obs in df.groupby(ob_day):
+        if day_obs["gust"].notna().any():
+            idx = day_obs["gust"].idxmax()
+            x = df.loc[idx, "valid"]
+            ha, offset = ("right", -8) if end - x < edge else ("left", 8)
+            ax3.annotate(f"G{df.loc[idx, 'gust']:.0f}", xy=(x, df.loc[idx, "gust"]), xytext=(offset, 0), textcoords="offset points",
+                         ha=ha, va="center", fontsize=11.5, fontweight="bold", color=TEXT_PRIMARY, path_effects=TEXT_OUTLINE, zorder=8)
+
+    wind_handles = [
+        Line2D([], [], color=WIND_COLOR, linewidth=2.6, label="WIND"),
+        Line2D([], [], color=GUST_COLOR, marker="o", linestyle="None", markersize=6.5, label="GUST"),
+        Line2D([], [], color=TEXT_PRIMARY, marker=r"$\rightarrow$", linestyle="None", markersize=11, label="DIRECTION"),
+    ]
+    side_legend(ax3, wind_handles)
+
+
+    ###########################
+    # PRESSURE AXIS
+    ###########################
+    # sea level pressure where the station reports it (most AWOS sites don't), otherwise the altimeter setting
+    if df["mslp"].notna().mean() >= 0.5:
+        pressure, pressure_label = df["mslp"], "MSLP"
+    else:
+        pressure, pressure_label = df["alti"] * INHG_TO_MB, "ALTIMETER"
+
+    ax4.plot(times, pressure, color=MSLP_COLOR, linewidth=2.6, zorder=4)
+    if pressure.notna().any():
+        pressure_pad = max(2, 0.15 * (pressure.max() - pressure.min()))
+        ax4.set_ylim(pressure.min() - pressure_pad, pressure.max() + pressure_pad)
+    ax4.yaxis.set_major_locator(plt.MaxNLocator(4, integer=True))
+    ax4.set_ylabel("Pressure mb", color=TEXT_PRIMARY, fontsize=10, fontweight="bold", labelpad=4)
+
+    side_legend(ax4, [Line2D([], [], color=MSLP_COLOR, linewidth=2.6, label=pressure_label)])
 
     ###########################
     # SKY / WX / VIS / PRECIP STRIP
@@ -363,154 +479,158 @@ for id_num, station_id in enumerate(stations):
     side_legend(ax2, strip_handles)
 
 
-    ###########################
-    # WIND AXIS
-    ###########################
-    ax3.plot(times, df["sknt"], color=WIND_COLOR, linewidth=2.6, zorder=4)
-    ax3.scatter(times, df["gust"], s=42, color=GUST_COLOR, edgecolors=PANEL_BG, linewidths=0.7, zorder=5)
-
-    # headroom above the data for the row of direction arrows
-    wind_max = max(20, np.nanmax([df["sknt"].max(), df["gust"].max()])) * 1.55
-    ax3.set_ylim(0, wind_max)
-    ax3.yaxis.set_major_locator(plt.MaxNLocator(4, integer=True))
-    ax3.set_ylabel("Wind kt", color=TEXT_PRIMARY, fontsize=10, fontweight="bold", labelpad=4)
-
-    # fixed-length arrows every 6 hr pointing the way the wind blows toward
-    wind_idx = get_annotation_indices(df, interval="6h")
-    ax3.quiver(times.iloc[wind_idx], np.full(len(wind_idx), wind_max * 0.86), df["u_norm"].iloc[wind_idx], df["v_norm"].iloc[wind_idx],
-               pivot="middle", scale=1 / 0.32, scale_units="inches", width=0.0017, headwidth=4.5, headlength=4.5, headaxislength=4,
-               color=TEXT_PRIMARY, zorder=6, path_effects=[withStroke(linewidth=1.6, foreground=PANEL_BG)])
-
-    # peak gust of each day, labeled beside its marker (to the left of it at the right edge of the axis)
-    for _, day_obs in df.groupby(ob_day):
-        if day_obs["gust"].notna().any():
-            idx = day_obs["gust"].idxmax()
-            x = df.loc[idx, "valid"]
-            ha, offset = ("right", -8) if end - x < edge else ("left", 8)
-            ax3.annotate(f"G{df.loc[idx, 'gust']:.0f}", xy=(x, df.loc[idx, "gust"]), xytext=(offset, 0), textcoords="offset points",
-                         ha=ha, va="center", fontsize=11.5, fontweight="bold", color=TEXT_PRIMARY, path_effects=TEXT_OUTLINE, zorder=8)
-
-    wind_handles = [
-        Line2D([], [], color=WIND_COLOR, linewidth=2.6, label="WIND"),
-        Line2D([], [], color=GUST_COLOR, marker="o", linestyle="None", markersize=6.5, label="GUST"),
-        Line2D([], [], color=TEXT_PRIMARY, marker=r"$\rightarrow$", linestyle="None", markersize=11, label="DIRECTION"),
-    ]
-    side_legend(ax3, wind_handles)
-
-
-    ###########################
-    # PRESSURE AXIS
-    ###########################
-    # sea level pressure where the station reports it (most AWOS sites don't), otherwise the altimeter setting
-    if df["mslp"].notna().mean() >= 0.5:
-        pressure, pressure_label = df["mslp"], "MSLP"
-    else:
-        pressure, pressure_label = df["alti"] * INHG_TO_MB, "ALTIMETER"
-
-    ax4.plot(times, pressure, color=MSLP_COLOR, linewidth=2.6, zorder=4)
-    if pressure.notna().any():
-        pressure_pad = max(2, 0.15 * (pressure.max() - pressure.min()))
-        ax4.set_ylim(pressure.min() - pressure_pad, pressure.max() + pressure_pad)
-    ax4.yaxis.set_major_locator(plt.MaxNLocator(4, integer=True))
-    ax4.set_ylabel("Pressure mb", color=TEXT_PRIMARY, fontsize=10, fontweight="bold", labelpad=4)
-
-    side_legend(ax4, [Line2D([], [], color=MSLP_COLOR, linewidth=2.6, label=pressure_label)])
-
     for ax in [ax1, ax2, ax3, ax4]:
         bold_ticks(ax)
 
 
     ###########################
+    # LATEST OB CARD
+    ###########################
+    obs = add_card(fig, OBS_RECT)
+    latest = df.iloc[-1]
+
+    # the local day of the latest ob (06Z to 06Z, same as the day bands) and its sunrise and sunset
+    today = (end - DAY_START).floor("D")
+    sunrise, sunset = sun_times(lat, lon, today)
+
+    # change over the last `hrs` hours, from the ob closest to that time (nan when there is none within 45 min)
+    def change_over(series, hrs):
+        gap = (times - (end - pd.Timedelta(hours=hrs))).abs()
+        if gap.min() > pd.Timedelta(minutes=45):
+            return np.nan
+        return series.iloc[-1] - series.iloc[gap.argmin()]
+
+    card_text(obs, 0.07, 0.925, "LATEST OB", size=14, ha="left")
+    card_text(obs, 0.93, 0.925, f"{end:%H:%MZ}  •  {end.astimezone(LOCAL_TZ):%-I:%M %p %Z}", size=11.5, color=TEXT_VALID)
+    obs.hlines([0.858, 0.478], 0.07, 0.93, color=SPINE_COLOR, linewidth=0.8)
+
+    # top of the card: NWS conditions icon, the temperature in large type, then a few lines of text.
+    # with no icon (no weather or sky cover reported) the temperature takes its place
+    icon = get_nws_icon(nws_icon_code(latest), day=sunrise <= end < sunset)
+    if icon is not None:
+        icon_ax = obs.inset_axes([0.07, 0.52, 0.185, 0.30])
+        icon_ax.imshow(icon, interpolation="lanczos")
+        icon_ax.set(xticks=[], yticks=[])
+        for spine in icon_ax.spines.values():
+            spine.set_color(SPINE_COLOR)
+
+    card_text(obs, 0.07 if icon is None else 0.30, 0.660, card_value(latest["tmpf"]), size=42, color=TEMP_COLOR, ha="left")
+
+    # sky cover, weather codes (when reported), feels like and the 24 hr temperature change, centered on the icon
+    sky_names = {0.0: "CLEAR", 0.19: "FEW CLOUDS", 0.44: "SCATTERED", 0.75: "BROKEN", 1.0: "OVERCAST"}
+    top_lines = [
+        (sky_names.get(latest["sky_cover"]), TEXT_PRIMARY, "bold"),
+        (latest["wxcodes"] if isinstance(latest["wxcodes"], str) else None, TEXT_PRIMARY, "bold"),
+        (f"Feels like {card_value(latest['feel'])}", FEEL_COLOR, "bold"),
+        (f"24 hr  {card_value(change_over(df['tmpf'], 24), '+.0f')}", TEXT_SECONDARY, "medium"),
+    ]
+    top_lines = [line for line in top_lines if line[0]]
+    spacing = 0.082 if len(top_lines) > 3 else 0.095
+    for i, (text, color, weight) in enumerate(top_lines):
+        y = 0.668 + spacing * ((len(top_lines) - 1) / 2 - i)
+        card_text(obs, 0.635, y, text, size=12.5, color=color, weight=weight, ha="left")
+
+    # bottom of the card: two columns of label / value rows
+    if pd.isna(latest["sknt"]):
+        wind = "--"
+    elif latest["sknt"] == 0:
+        wind = "CALM"
+    else:
+        wind = f"{wind_to_dir(latest['u'], latest['v'])} {latest['sknt']:.0f} kt"
+
+    left_rows = [
+        ("Dewpoint", card_value(latest["dwpf"]), DEWP_COLOR),
+        ("Humidity", card_value(latest["relh"], unit="%"), TEXT_PRIMARY),
+        ("Visibility", card_value(latest["vsby"], "g", " mi"), TEXT_PRIMARY),
+        ("1 hr precip", card_value(latest["p01i"], ".2f", '"'), RAIN_COLOR),
+    ]
+    right_rows = [
+        ("Wind", wind, WIND_COLOR),
+        ("Gust", card_value(latest["gust"], unit=" kt"), GUST_COLOR),
+        ("MSLP" if pressure_label == "MSLP" else "Altim.", card_value(pressure.iloc[-1], ".1f", " mb"), MSLP_COLOR),
+        ("3 hr trend", card_value(change_over(pressure, 3), "+.1f", ""), MSLP_COLOR),
+    ]
+    for x_label, x_value, rows in [(0.07, 0.455, left_rows), (0.545, 0.93, right_rows)]:
+        for y, (label, value, color) in zip([0.395, 0.290, 0.185, 0.080], rows):
+            card_label(obs, x_label, y, label)
+            card_text(obs, x_value, y, value, color=color)
+    obs.vlines(0.50, 0.035, 0.440, color=SPINE_COLOR, linewidth=0.8)
+
+
+    ###########################
     # CLIMATE CARD
     ###########################
-    card = fig.add_axes(CARD_RECT, facecolor=PANEL_BG)
-    card.set(xlim=(0, 1), ylim=(0, 1), xticks=[], yticks=[])
-    for spine in card.spines.values():
-        spine.set_color(SPINE_COLOR)
+    card = add_card(fig, CLIMATE_RECT)
+    card_text(card, 0.07, 0.926, "CLIMATE", size=14, ha="left")
+    card.hlines([0.861, 0.165], 0.07, 0.93, color=SPINE_COLOR, linewidth=0.8)
 
-    card_text(card, 0.07, 0.950, "CLIMATE", size=14, ha="left")
-    card.hlines([0.912, 0.522, 0.172], 0.07, 0.93, color=SPINE_COLOR, linewidth=0.8)
-
-    # the climate day is local, same as the 06Z to 06Z day bands
-    today = (end - DAY_START).floor("D")
+    # sunrise, sunset and day length along the bottom of the card (computed, so every station has them)
+    daylight = round((sunset - sunrise) / pd.Timedelta(minutes=1))
+    sun_cells = [
+        (0.07, 0.335, "Rise", f"{sunrise.astimezone(LOCAL_TZ):%-I:%M %p}"),
+        (0.385, 0.635, "Set", f"{sunset.astimezone(LOCAL_TZ):%-I:%M %p}"),
+        (0.675, 0.93, "Day", f"{daylight // 60}h {daylight % 60:02d}m"),
+    ]
+    for x_label, x_value, label, value in sun_cells:
+        card_label(card, x_label, 0.083, label)
+        card_text(card, x_value, 0.083, value, size=12.5, color=FEEL_COLOR)
 
     try:
-        climate = get_climate_stats(stations[station_id][4], today)
+        climate = get_climate_stats(climate_id, today)
     except RuntimeError as e:
         print(f"    WARNING: NO CLIMATE DATA FOR {station_id}.....{e}")
         climate = None
 
     if climate is None:
-        card_text(card, 0.5, 0.35, "NO CLIMATE DATA", size=10.5, color=TEXT_MUTED, ha="center")
+        climate_site = "unavailable"
+        card_text(card, 0.5, 0.50, "NO CLIMATE DATA", size=11.5, color=TEXT_MUTED, ha="center")
 
     else:
-        # today: observed so far (from the obs on this figure), normal and record. highs in red, lows in blue
+        climate_site = f"{climate['name']} ({climate_id}) • 1991-2020 normals"
+        card_text(card, 0.93, 0.926, "1991-2020 NORMALS", size=9.5, color=TEXT_MUTED, weight="medium")
+        card.vlines(0.50, 0.200, 0.815, color=SPINE_COLOR, linewidth=0.8)
+        rows_y = [0.595, 0.482, 0.369, 0.256]
+
+        # left half, today: observed so far (from the obs on this figure), normal and record. highs in red, lows in blue
         today_temps = df.loc[ob_day == today, "tmpf"]
-        card_text(card, 0.07, 0.862, f"TODAY {today:%m/%d}", size=11, color=TEXT_VALID, ha="left")
-        card_text(card, 0.66, 0.862, "HIGH", size=10, color=HIGH_COLOR)
-        card_text(card, 0.93, 0.862, "LOW", size=10, color=LOW_COLOR)
+        card_text(card, 0.07, 0.787, f"TODAY {today:%m/%d}", size=11, color=TEXT_VALID, ha="left")
+        card_text(card, 0.335, 0.696, "HI", size=10.5, color=HIGH_COLOR)
+        card_text(card, 0.455, 0.696, "LO", size=10.5, color=LOW_COLOR)
 
         today_rows = [
             ("So far", today_temps.max(), today_temps.min()),
             ("Normal", climate["normal_high"], climate["normal_low"]),
             ("Record", climate["record_high"], climate["record_low"]),
         ]
-        for y, (label, high, low) in zip([0.785, 0.700, 0.615], today_rows):
-            card_text(card, 0.07, y, label, size=12, color=TEXT_SECONDARY, weight="medium", ha="left")
-            card_text(card, 0.66, y, card_value(high), color=HIGH_COLOR)
-            card_text(card, 0.93, y, card_value(low), color=LOW_COLOR)
-        card_text(card, 0.66, 0.568, climate["record_high_year"], size=9.5, color=TEXT_MUTED, weight="medium")
-        card_text(card, 0.93, 0.568, climate["record_low_year"], size=9.5, color=TEXT_MUTED, weight="medium")
+        for y, (label, high, low) in zip(rows_y, today_rows):
+            card_label(card, 0.07, y, label)
+            card_text(card, 0.335, y, card_value(high), color=HIGH_COLOR)
+            card_text(card, 0.455, y, card_value(low), color=LOW_COLOR)
 
-        # month to date (through yesterday) and its departure from normal.
+        # the year each record was set, right under its value
+        card_text(card, 0.335, 0.295, climate["record_high_year"], size=10, color=TEXT_MUTED)
+        card_text(card, 0.455, 0.295, climate["record_low_year"], size=10, color=TEXT_MUTED)
+
+        # right half, month to date (through yesterday) and its departure from normal.
         # departures are colored: warmer red / colder blue, wetter green / snowier blue / below normal tan
-        card_text(card, 0.07, 0.472, f"{today:%b} TO DATE".upper(), size=11, color=TEXT_VALID, ha="left")
-        card_text(card, 0.93, 0.472, "VS NORMAL", size=10, color=TEXT_SECONDARY)
+        card_text(card, 0.545, 0.787, f"{today:%b} TO DATE".upper(), size=11, color=TEXT_VALID, ha="left")
+        card_text(card, 0.93, 0.696, "VS NORM", size=10.5, color=TEXT_SECONDARY)
 
         month_rows = [
             ("Temp", "month_temp", ".1f", "°", HIGH_COLOR, LOW_COLOR),
             ("Precip", "month_pcpn", ".2f", '"', RAIN_COLOR, FEEL_COLOR),
             ("Snow", "month_snow", ".1f", '"', SNOW_COLOR, FEEL_COLOR),
         ]
-        for y, (label, key, fmt, unit, above_color, below_color) in zip([0.395, 0.310, 0.225], month_rows):
+        for y, (label, key, fmt, unit, above_color, below_color) in zip(rows_y, month_rows):
             departure = climate[f"{key}_dep"]
-            card_text(card, 0.07, y, label, size=12, color=TEXT_SECONDARY, weight="medium", ha="left")
-            card_text(card, 0.62, y, card_value(climate[key], fmt, unit))
-            card_text(card, 0.93, y, card_value(departure, "+" + fmt, ""), size=13.5,
+            card_label(card, 0.545, y, label)
+            card_text(card, 0.785, y, card_value(climate[key], fmt, unit))
+            card_text(card, 0.93, y, card_value(departure, "+" + fmt, ""), size=11.5,
                       color=TEXT_SECONDARY if pd.isna(departure) else above_color if departure >= 0 else below_color)
 
         # snow on the ground at the latest report
-        card_text(card, 0.07, 0.115, "Snow depth", size=12, color=TEXT_SECONDARY, weight="medium", ha="left")
-        card_text(card, 0.93, 0.115, card_value(climate["snow_depth"], unit='"'), color=SNOW_COLOR)
-
-        card_text(card, 0.07, 0.035, f"{climate['name']}  •  1991-2020 NORMALS", size=6.5, color=TEXT_MUTED, weight="medium", ha="left")
-
-
-    ###########################
-    # LATEST OB TEXT
-    ###########################
-    latest_idx = -1
-    latest_time = df["valid"].iloc[latest_idx]
-    tmp = fmt_value(df["tmpf"].iloc[latest_idx], ".1f")
-    dwp = fmt_value(df["dwpf"].iloc[latest_idx],".1f")
-    rh = fmt_value(df["relh"].iloc[latest_idx])
-    spd = fmt_value(df["sknt"].iloc[latest_idx])
-    gst = fmt_value(df["gust"].iloc[latest_idx])
-    vis = fmt_value(df["vsby"].iloc[latest_idx], ".1f")
-    slp = fmt_value(pressure.iloc[latest_idx])
-    p01 = fmt_value(df["p01i"].iloc[latest_idx], ".2f")
-    wxc = fmt_value(df["wxcodes"].iloc[latest_idx])
-    card_dir = wind_to_dir(df["u"].iloc[latest_idx], df["v"].iloc[latest_idx])
-
-    textstr = (F"Latest Ob:   "
-        f"TMP {tmp}°F  •  "
-        f"DWP {dwp}°F  •  "
-        f"RH {rh}%  •  "
-        f"WIND {card_dir} {spd} kt (G{gst})  •  "
-        f"WX {wxc}  •  "
-        f"VIS {vis} mi  •  "
-        f"{pressure_label} {slp} mb  •  "
-        f"1HR PCPN {p01} in")
+        card_label(card, 0.545, rows_y[3], "Snow depth")
+        card_text(card, 0.93, rows_y[3], card_value(climate["snow_depth"], unit='"'), color=SNOW_COLOR)
 
 
     ###########################
@@ -526,15 +646,11 @@ for id_num, station_id in enumerate(stations):
     wide_figure_builder(
         fig,
         ax1,
-        title=f"{hours} hr Surface Observations",
-        subtitle=(
-            f"{station_id} {stations[station_id][0]} • "
-            f"{stations[station_id][1]} • "
-            f"{stations[station_id][2]} • "
-            f"Elev: {stations[station_id][3]}"),
-        valid=(f"Valid • {latest_time.strftime('%Y-%m-%d %H:%MZ')}"),
-        footer_left=textstr,
-        footer_right=" ",
+        title=f"{station_id} • {station_name}",
+        subtitle=f"{station_type} Observations • Climate Normals",
+        valid=f"Last {hours // 24} days • Latest Observation: {end:%Y-%m-%d %H:%MZ}",
+        footer_left=(f"Obs: {station_id} {station_type} • {station_name} • {latlon} • Elev: {elevation}"
+                     f"    |    Climate: {climate_site}"),
         save_path=filename,)
 
 

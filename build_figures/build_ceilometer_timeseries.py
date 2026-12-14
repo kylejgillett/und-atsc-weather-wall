@@ -199,9 +199,15 @@ for ax, (left, top_km, tick_km, depth) in zip(beta_axes, COLUMNS):
     beta_mesh = ax.pcolormesh(mesh_times, height_km, beta_att.T, cmap="turbo", norm=LogNorm(vmin=BETA_MIN, vmax=BETA_MAX),
                               shading="nearest", rasterized=True)
 
-    # cloud bases
+    # cloud bases: a small dot every 30 minutes along each stretch of detections, so the backscatter between
+    # the dots stays visible. counting from the start of each stretch means a brief detection still gets a dot
+    spacing = max(1, round(np.timedelta64(30, "m") / step))
     for layer in range(cloud_base_km.shape[1]):
-        ax.scatter(times, cloud_base_km[:, layer], s=16, color=TEXT_PRIMARY, edgecolors="k", linewidths=0.4, zorder=5,
+        detected = cloud_base_km[:, layer] > 0
+        index = np.arange(len(times))
+        stretch_start = np.maximum.accumulate(np.where(detected & ~np.r_[False, detected[:-1]], index, 0))
+        keep = detected & ((index - stretch_start) % spacing == 0)
+        ax.scatter(times[keep], cloud_base_km[keep, layer], s=9, color=TEXT_PRIMARY, edgecolors="k", linewidths=0.4, zorder=5,
                    label="CLOUD BASE" if layer == 0 else None)
 
     panel_title(ax, f"ATTENUATED BACKSCATTER (1/m·sr)   •   {depth}")
