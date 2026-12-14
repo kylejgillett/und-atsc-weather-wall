@@ -43,11 +43,8 @@ from get_data.get_nws_icon import get_nws_icon
 from utils.style import *
 
 
-# this figure follows the look of the GFK NWS forecast meteogram (build_gfk_forecast_meteogram.py):
-# 06Z to 06Z day bands, the line plots stacked above a strip of shaded rows, the legends in a column
-# to the right of the axes, and on the far right a card of the latest ob above a card of climate stats
+
 TEXT_OUTLINE = [withStroke(linewidth=2.2, foreground=PANEL_BG)]
-# each day on the figure runs 06Z to 06Z (midnight to midnight CST)
 DAY_START = pd.Timedelta(hours=6)
 
 # axes span (figure fraction); legends sit in the column to the right, then the latest ob and climate cards
