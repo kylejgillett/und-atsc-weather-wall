@@ -269,11 +269,15 @@ if radar_data is not None:
     pm = ax.pcolormesh(radar_lon, radar_lat, radar_data,
                   vmin=-32, vmax=95, cmap=rs_expertreflect_cmap, alpha=0.8, zorder=1.3, transform=ccrs.PlateCarree(), shading='auto', rasterized=True)
     radar_time_str = f"{str(radar_time)[11:16]}z"
+    # the figure is valid at the mosaic's time
+    valid_label = f"{str(radar_time)[0:10]} | {radar_time_str}"
 else:
     # nothing to plot, but keep the colorbar so the layout doesn't change
     pm = cm.ScalarMappable(cmap=rs_expertreflect_cmap, norm=Normalize(vmin=-32, vmax=95))
     pm.set_array([])
     radar_time_str = "NO"
+    # no mosaic: valid at the script run time
+    valid_label = utc_date.strftime("%Y-%m-%d | %H:%Mz")
 
 
 ##################################################################
@@ -294,16 +298,14 @@ texts, params, geoms, valid_time = plot_bulletin(ax)
 #################################
 composite_filename = build_filename("staged_figures/regional_surface_analysis/", f"regional_rap_analysis", utc_date)
 
-# labels that depend on RAP. without RAP the valid time is the script run time
+# labels that depend on RAP (valid_label is set with the radar mosaic above)
 if raw_data is not None:
     map_title = "RAP Analysis • Surface"
     rap_subtitle = "RAP MSLP (hPa), "
-    valid_label = f"{valid_date[0:10]} {valid_date[11:-13]}z"
     rap_footer = f"RAP 13km  •  INIT {valid_date[0:10]} {valid_date[11:-13]}z"
 else:
     map_title = "Surface Analysis"
     rap_subtitle = ""
-    valid_label = utc_date.strftime("%Y-%m-%d %H:%Mz")
     rap_footer = "NO RAP DATA"
 
 figure_builder(fig, ax,

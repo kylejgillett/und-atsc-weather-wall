@@ -25,6 +25,7 @@ with suppress_stdout_stderr():
 
 
 import numpy as np
+import pandas as pd
 from datetime import datetime, timedelta
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
@@ -87,12 +88,33 @@ box_size = 1.8
 # draws them as-is instead of reprojecting the image (~5 s)
 fig, ax = map_builder(extent=[center_lon-box_size, center_lon+box_size, center_lat-box_size, center_lat+box_size], projection=ccrs.Mercator.GOOGLE,
                       counties=True, map_scale="10m", county_scale="5m", county_alpha=1, county_width=1.5,
-                      roads=True, road_alpha=0.45, road_color='#E9DDBE', road_width=0.6, road_type="local", 
+                      roads=True, road_alpha=0.5, road_color="#C5C297", road_width=0.6, road_type="local", 
                       satellite=True, satellite_alpha=0.6, dpi=150)  # full wall width (2160 px); dimmed satellite so radar stands out
 
 
 # placeholder so the figure still builds (says NO METARs) if the metar fetch fails
 metar_time = None
+
+#################################
+# METAR STATIONS TO PLOT
+#################################
+# every station this map can plot (a fixed list, saved from the METAR feed),
+# thinned to at least METAR_SPACING_KM apart. KEEP_METARS are kept first and
+# always plotted; DROP_METARS are never plotted. the town names avoid this
+# same list, so they stay off the plotted stations and nowhere else
+METAR_STATIONS = os.path.join(project_root, "utils", "nexrad_metar_stations.csv")
+METAR_SPACING_KM = 40
+KEEP_METARS = ["KFAR", "KGFK", "KBIS", "KMOT", "KJMS", "KDVL", "KBJI", "KBRD", "KDTL",
+               "KTVF", "KBWP", "KCKN", "KFFM", "KGPZ", "KINL", "KHIB"]
+DROP_METARS = []
+
+from metpy.calc import reduce_point_density
+plot_stations = pd.read_csv(METAR_STATIONS)
+plot_stations = plot_stations[~plot_stations["stid"].isin(DROP_METARS)].reset_index(drop=True)
+keep_metar = plot_stations["stid"].isin(KEEP_METARS).to_numpy()
+station_xy = ccrs.LambertConformal().transform_points(ccrs.PlateCarree(), plot_stations["longitude"].to_numpy(),
+                                                       plot_stations["latitude"].to_numpy())[:, :2]
+plot_stations = plot_stations[reduce_point_density(station_xy, METAR_SPACING_KM * 1000, priority=keep_metar.astype(float)) | keep_metar]
 
 try:
     ###################################################################
@@ -103,11 +125,13 @@ try:
     TEXT_OUTLINE = [withStroke(linewidth=3.0, foreground="#1A1A18")]
     BARB_OUTLINE = [withStroke(linewidth=3.5, foreground="#1A1A18")]
 
-    metar_obs, metar_time = get_metar_data(reduced_to=10)
+    metar_obs, metar_time = get_metar_data(reduced_to=1000)
     # copy before filtering
     filtered_metars = metar_obs.copy()
     # remove stations with invalid coordinates
     filtered_metars = filtered_metars[np.isfinite(filtered_metars['latitude']) & np.isfinite(filtered_metars['longitude'])]
+    # only the thinned station list
+    filtered_metars = filtered_metars[filtered_metars['stid'].isin(plot_stations['stid'])]
     # keep only stations near the map domain
     filtered_metars = filtered_metars[(filtered_metars['latitude'] >= center_lat - box_size*3) & (filtered_metars['latitude'] <= center_lat + box_size*3) &
         (filtered_metars['longitude'] >= center_lon - box_size*3) & (filtered_metars['longitude'] <= center_lon + box_size*3)].copy()
@@ -161,30 +185,96 @@ except Exception as e:
 # the upper-left corner the alert legend can fill (its largest size: 6 rows
 # + "+N MORE"), kept clear whether or not alerts are up
 ALERT_LEGEND_AREA = (0.0, 0.77, 0.185, 1.0)
-
-# every METAR station this map can plot (a fixed list, saved from the
-# METAR feed), so names stay off station plots without depending on which
-# stations reported this hour
-METAR_STATIONS = os.path.join(project_root, "utils", "nexrad_metar_stations.csv")
-
-# the station-plot text around each station (temp up-left, dew down-left,
-# sky cover in the middle), in points: (left, right, below, above). measured
-# for 3-character values at fontsize 12, plus a little room. wind barbs can
-# cross a name; they draw on top of it
 STATION_TEXT_BOX = (25, 10, 17, 20)
+
+MAJOR_TOWNS = [
+    "Fargo, ND",
+    "Jamestown, ND",
+    "Bismarck, ND",
+    "Grand Forks, ND",
+    "Minot, ND",
+    "Bemidji, MN",
+    "Brainerd, MN",
+    "Grand Rapids, MN",
+    "Detroit Lakes, MN",
+    "Thief River Falls, MN",
+    "Wahpeton, ND",
+    "Crookston, MN",
+    "Fort Frances, ON",
+    "Devils Lake, ND",
+]
+
+MINOR_TOWNS = [
+    "Mayville, ND",
+    "Grandin, ND",
+    "Valley City, ND",
+    "Steele, ND",
+    "Enderlin, ND",
+    "Ashley, ND",
+    "Napoleon, ND",
+    "Edgeley, ND",
+    "Wing, ND",
+    "Warwick, ND",
+    "Fort Yates, ND",
+    "Mound City, SD",
+    "McLaughlin, SD",
+    "Britton, SD",
+    "Washburn, ND",
+    "Elgin, ND",
+    "Harvey, ND",
+    "Carrington, ND",
+    "Lakota, ND",
+    "Rugby, ND",
+    "Upham, ND",
+    "Antler, ND",
+    "Starkweather, ND",
+    "Langdon, ND",
+    "Grafton, ND",
+    "Cavalier, ND",
+    "Hallock, MN",
+    "Roseau, MN",
+    "Clearbrook, MN",
+    "Middle River, MN",
+    "Park Rapids, MN",
+    "Waskish, MN",
+    "Fergus Falls, MN",
+    "Little Falls, MN",
+    "Bigfork, MN",
+    "Wheaton, MN",
+    "Killarney, MB",
+    "Sundown, MB",
+    "Winkler, MB",
+]
+
+# towns named even though they sit in the alert legend's corner: the
+# legend draws over them when alerts are up
+LEGEND_CORNER_TOWNS = ["Upham, ND", "Antler, ND"]
+
+# single towns written or placed their own way
+TOWN_OVERRIDES = {
+    "Grand Forks, ND": {"text": "Grand\nForks", "position": "upper right", "nudge": (-4, -14)},
+    "Detroit Lakes, MN": {"text": "Detroit\nLakes", "position": "upper right", "nudge": (-8, -18)},
+    "Thief River Falls, MN": {"text": "Thief River\nFalls", "position": "upper right", "nudge": (-8, -18)},
+    "Grand Rapids, MN": {"text": "Grand\nRapids"},
+    "Fort Frances, ON": {"text": "Fort\nFrances"},
+    "Devils Lake, ND": {"text": "Devils\nLake"},
+}
+TOWN_STYLE = dict(color="#F2E4BD", weight="bold", upper=True,
+                  outline_color="#000000", outline_width=3.5, outline_alpha=0.55)
+MINOR_TOWN_STYLE = dict(fontsize=9, weight="normal", upper=False, color="#ECEAE3", alpha=0.65, dot_size=3)
 
 try:
     # placed from static things only (map, towns, METAR station locations,
     # range ring labels, legend corner), so the same names land in the
     # same spots every run
-    station_lats, station_lons = np.loadtxt(METAR_STATIONS, delimiter=",", skiprows=1, usecols=(1, 2), unpack=True)
+    station_lats, station_lons = plot_stations["latitude"].to_numpy(), plot_stations["longitude"].to_numpy()
     # the radar marker counts as one more station, so its town is named beside it
     station_lats = np.append(station_lats, radar_lat)
     station_lons = np.append(station_lons, radar_lon)
-    # fewer small MN towns, and a cap low enough that ND doesn't fill their spots
-    add_town_labels(ax, avoid=(station_lons, station_lats), avoid_size=STATION_TEXT_BOX,
-                    max_towns=36, state_min_pop={"MN": 2600},
-                    avoid_rects=[ALERT_LEGEND_AREA] + ring_boxes)
+    add_town_labels(ax, towns=MAJOR_TOWNS, minor_towns=MINOR_TOWNS, minor_style=MINOR_TOWN_STYLE,
+                    avoid=(station_lons, station_lats), avoid_size=STATION_TEXT_BOX,
+                    avoid_rects=[ALERT_LEGEND_AREA] + ring_boxes, over_rects=LEGEND_CORNER_TOWNS,
+                    overrides=TOWN_OVERRIDES, **TOWN_STYLE)
 except Exception as e:
     print(f"    TOWN LABELS FAILED: {e}")
 

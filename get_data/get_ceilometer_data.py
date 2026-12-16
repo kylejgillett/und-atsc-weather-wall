@@ -15,37 +15,32 @@ import numpy as np
 import xarray as xr
 
 
+
+# server settings come from the environment
+#   CEILOMETER_FTP_HOST   server hostname (stormlight.atmos.und.edu)
+#   CEILOMETER_FTP_USER   username
+#   CEILOMETER_FTP_PASS   password
+#   CEILOMETER_FTP_DIR    remote directory holding the data files /Surface/CliffordHallRoof/Ceilometer/Data
+#   CEILOMETER_FTP_VERIFY set to 0 only if the server uses a self-signed certificate (optional)
+
+
+
 # get script dir & project root
 script_dir = os.path.dirname(os.path.abspath(__file__))
 project_root = os.path.abspath(os.path.join(script_dir, ".."))
 
-# where each file sits while it's being read, files are deleted straight after (temp_files is git-ignored)
+# tmp dir for storing files while building cached avg file
 LOCAL_DIR = os.path.join(project_root, "temp_files", "ceilometer")
-
-# the averaged profiles from each file are kept here (one small file per raw file, about
-# 10 MB for 24 hours), so a run only downloads the files that are new since the last one
+# profile files are avg'd and cached to speed up data fetch and reduce server load
 CACHE_DIR = os.path.join(LOCAL_DIR, "cache")
-
-# server settings come from the environment (~/.config/weather-wall/env on the VM)
-# so the read-only login never lands in the repo:
-#   CEILOMETER_FTP_HOST   server hostname (stormlight.atmos.und.edu)
-#   CEILOMETER_FTP_USER   username
-#   CEILOMETER_FTP_PASS   password
-#   CEILOMETER_FTP_DIR    remote directory holding the data files. The login is locked to
-#                         /home/atscsensors/ftp, so this is /Surface/CliffordHallRoof/Ceilometer
-#   CEILOMETER_FTP_VERIFY set to 0 only if the server uses a self-signed certificate (optional)
 FTP_PORT = 21
-
-# the CL61 names its files <prefix>_YYYYMMDD_HHmmss.nc (UTC), one file every 10 minutes
+# fnames are <prefix>_YYYYMMDD_HHmmss.nc in utc, one file every 10 min
 FILE_PATTERN = re.compile(r"_(\d{8}_\d{6})\.nc$")
 FILE_MINUTES = 10
 
 
 
-# the server needs explicit FTPS ("FTP over TLS" on port 21), not SFTP and not plain FTP.
-# ftplib.FTP_TLS does that, this subclass also reuses the control channel's TLS session
-# for each data connection, which many FTPS servers require (otherwise LIST/RETR fail
-# with "522 SSL connection failed; session reuse required" or just hang)
+# explicit FTPS ("FTP over TLS" on port 21)
 class ReusedSessionFTP_TLS(ftplib.FTP_TLS):
 
     def ntransfercmd(self, cmd, rest=None):
@@ -98,9 +93,7 @@ def file_time(name):
 
 
 
-# list the CL61 files in the data directory, returns [(file time, name), ...] oldest first.
-# the directory holds every file the instrument has ever sent, so files are picked by the
-# time in their name (one NLST call) rather than asking the server for each file's date
+# list files in the data dir, returns file time, name.
 def list_ceilometer_files(ftps):
 
     files = []
@@ -114,29 +107,25 @@ def list_ceilometer_files(ftps):
 
 
 
-# read one downloaded CL61 file into a dataset (variable names from the CL61 User Guide, table 19):
+# read one file into a ds
 #   beta_att            (time, range)   attenuated volume backscatter coefficient, 1/(m*sr)
 #   linear_depol_ratio  (time, range)   linear depolarization ratio
 #   cloud_base_heights  (time, layer)   detected cloud base heights, up to 5 layers
 #   beta_noise          (time)          backscatter noise level, noise at a given range = beta_noise * range**2
 #   time is UTC (end of each averaging period), range and cloud bases are returned in meters
-#
-# the instrument writes a profile every 5 seconds at 4.8 m spacing, which is far finer than the
-# figure can show and very noisy, so the profiles are averaged into time_bin x range_bin blocks
-# (12 x 5 = 1 minute x 24 m). That cuts the noise by about 8x and the memory used by 60x
+
+
+# files are every 5 seconds at 4.8m so the profs are avg'd into time_bin x range_bin blocks (12 x 5 = 1 minute x 24 m)
 CL61_VARS = ["beta_att", "p_pol", "x_pol", "cloud_base_heights"]
 FT_TO_M = 0.3048
-# the top of the profile (well above any cloud here) is used to measure the noise
 NOISE_RANGE_M = 13500
 
 def read_ceilometer_file(path, max_range_m=None, time_bin=12, range_bin=5):
 
     try:
-        # the engine is named so xarray doesn't load every file-format plugin it has to guess the type
         with xr.open_dataset(path, engine="netcdf4") as raw:
             ds = raw[CL61_VARS]
 
-            # the instrument can be set to report heights in feet, the plots expect meters
             if str(raw["range"].attrs.get("units", "m")).lower().startswith("f"):
                 ds = ds.assign_coords(range=ds["range"] * FT_TO_M)
                 ds["cloud_base_heights"] = ds["cloud_base_heights"] * FT_TO_M
